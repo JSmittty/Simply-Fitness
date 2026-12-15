@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<meta name="description" content="Simple 30, 45 and 60-minute follow-along workouts.">
+<title>Simply Fitness</title>
+<meta name="claude:search" content="A mobile follow-along workout app with 30, 45 and 60-minute bodyweight workouts. Pick a length, then follow a big countdown timer with the current exercise, coaching cues, next-up preview and easier or harder swaps. Tracks workout history and has a simple question-and-answer chat. Similar to an interval timer or home workout app.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Simply Fitness</h1>
+</header>
+
+<main>
+  <!-- First-launch safety screen -->
+  <section id="view-safety" class="view" hidden>
+    <h2>Before you start</h2>
+    <p class="disclaimer" data-disclaimer></p>
+    <p>Answer a few quick questions:</p>
+    <ol id="screening" class="screening"></ol>
+    <p id="screening-advice" class="warn" hidden></p>
+    <button id="safety-continue" class="btn primary" disabled>Continue</button>
+  </section>
+
+  <!-- Workout picker -->
+  <section id="view-workout" class="view" hidden>
+    <h2>Choose your time</h2>
+    <div class="durations" role="radiogroup" aria-label="Workout length">
+      <button class="dur" data-min="30" role="radio">30<span>min</span></button>
+      <button class="dur" data-min="45" role="radio">45<span>min</span></button>
+      <button class="dur" data-min="60" role="radio">60<span>min</span></button>
+    </div>
+    <div id="summary" class="card"></div>
+    <div class="levelrow">
+      <span>Version</span>
+      <div class="seg" id="level-seg">
+        <button data-level="easier">Easier</button>
+        <button data-level="standard">Standard</button>
+        <button data-level="harder">Harder</button>
+      </div>
+    </div>
+    <p class="hint" id="level-hint"></p>
+    <button id="start" class="btn primary big">Start workout</button>
+  </section>
+
+  <!-- Player -->
+  <section id="view-player" class="view player" hidden>
+    <div class="pl-top">
+      <span id="pl-block"></span>
+      <span id="pl-left"></span>
+    </div>
+    <div class="progress"><div id="pl-bar"></div></div>
+    <div id="pl-phase" class="phase"></div>
+    <div id="pl-timer" class="timer">0:00</div>
+    <div id="pl-name" class="exname"></div>
+    <ul id="pl-cues" class="cues"></ul>
+    <div class="swap" id="pl-swap">
+      <button id="pl-easier" class="btn small">◀ Easier</button>
+      <button id="pl-harder" class="btn small">Harder ▶</button>
+    </div>
+    <div class="next" id="pl-next"></div>
+    <div class="controls">
+      <button id="pl-back" class="btn ctl" aria-label="Back">⏮</button>
+      <button id="pl-pause" class="btn ctl main" aria-label="Pause">⏸</button>
+      <button id="pl-skip" class="btn ctl" aria-label="Skip">⏭</button>
+    </div>
+    <div id="pause-overlay" class="overlay" hidden>
+      <div class="overlay-box">
+        <h2>Paused</h2>
+        <button id="ov-resume" class="btn primary big">Resume</button>
+        <button id="ov-end" class="btn danger">End workout</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Finish -->
+  <section id="view-done" class="view" hidden>
+    <h2 id="done-title">Workout complete!</h2>
+    <p id="done-sub"></p>
+    <p>How did that feel?</p>
+    <div class="rate">
+      <button class="btn" data-rate="easy">Easy</button>
+      <button class="btn" data-rate="right">Just right</button>
+      <button class="btn" data-rate="hard">Too hard</button>
+    </div>
+    <p id="done-msg" class="hint"></p>
+    <button id="done-home" class="btn primary" hidden>Done</button>
+  </section>
+
+  <!-- Progress -->
+  <section id="view-progress" class="view" hidden>
+    <h2>Progress</h2>
+    <div class="stats">
+      <div><b id="st-total">0</b><span>workouts</span></div>
+      <div><b id="st-week">0</b><span>this week</span></div>
+      <div><b id="st-min">0</b><span>minutes</span></div>
+    </div>
+    <p class="hint">Current version: <b id="st-level"></b></p>
+    <ul id="history" class="history"></ul>
+  </section>
+
+  <!-- Ask -->
+  <section id="view-ask" class="view ask" hidden>
+    <h2>Ask</h2>
+    <p class="disclaimer small" data-disclaimer></p>
+    <div id="chat-log" class="chat-log" aria-live="polite"></div>
+    <form id="chat-form" class="chat-form">
+      <input id="chat-input" type="text" autocomplete="off" placeholder="Ask a question…" aria-label="Your question">
+      <button class="btn primary" type="submit">Send</button>
+    </form>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="workout">🏋️<span>Workout</span></button>
+  <button data-tab="progress">📈<span>Progress</span></button>
+  <button data-tab="ask">💬<span>Ask</span></button>
+</nav>
+
+<script src="data/workouts.js"></script>
+<script src="data/chat.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
