@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=4">
 </head>
 <body>
 <header class="top">
@@ -31,6 +31,8 @@
   <!-- Workout picker -->
   <section id="view-workout" class="view" hidden>
     <h2>Choose your time</h2>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <p id="today-check"></p>
     <div class="durations" role="radiogroup" aria-label="Workout length">
       <button class="dur" data-min="30" role="radio">30<span>min</span></button>
       <button class="dur" data-min="45" role="radio">45<span>min</span></button>
@@ -47,6 +49,15 @@
     </div>
     <p class="hint" id="level-hint"></p>
     <button id="start" class="btn primary big">Start workout</button>
+    <div class="morerow">
+      <button id="sore-open" class="btn small" hidden>Too sore to move normally?</button>
+      <button id="recheck" class="btn small">Retake health check</button>
+    </div>
+    <div id="sore-box" class="card" hidden>
+      <p>Is soreness still making it hard to move normally? We'll drop you one step, and you should rest until it eases. Dark urine or severe pain: get medical care today.</p>
+      <div class="yn"><button id="sore-yes" class="btn small">Yes, one step easier</button><button id="sore-no" class="btn small">Never mind</button></div>
+    </div>
+    <p class="hint">Retake the check if your health changes. We'll ask again every year.</p>
   </section>
 
   <!-- Player -->
@@ -73,6 +84,7 @@
     <div id="pause-overlay" class="overlay" hidden>
       <div class="overlay-box">
         <h2>Paused</h2>
+        <b id="stop-title"></b><ul id="stop-list"></ul><p id="stop-action"></p>
         <button id="ov-resume" class="btn primary big">Resume</button>
         <button id="ov-end" class="btn danger">End workout</button>
       </div>
@@ -101,7 +113,11 @@
       <div><b id="st-week">0</b><span>this week</span></div>
       <div><b id="st-min">0</b><span>minutes</span></div>
     </div>
-    <p class="hint">Current version: <b id="st-level"></b></p>
+    <div class="card">
+      <b id="st-level"></b><div class="hint" id="st-step"></div>
+      <div id="step-bar" class="step-bar" aria-hidden="true"></div>
+      <div class="hint">Move up: finish 2 workouts in a row rated Easy within a week. Aim for 2 or 3 workouts a week, with a rest day between.</div>
+    </div>
     <ul id="history" class="history"></ul>
   </section>
 
@@ -109,6 +125,7 @@
   <section id="view-ask" class="view ask" hidden>
     <h2>Ask</h2>
     <p class="disclaimer small" data-disclaimer></p>
+    <div id="chips"></div>
     <div id="chat-log" class="chat-log" aria-live="polite"></div>
     <form id="chat-form" class="chat-form">
       <input id="chat-input" type="text" autocomplete="off" placeholder="Ask a question…" aria-label="Your question">
@@ -123,8 +140,10 @@
   <button data-tab="ask">💬<span>Ask</span></button>
 </nav>
 
-<script src="data/workouts.js"></script>
-<script src="data/chat.js"></script>
-<script src="js/app.js"></script>
+<!-- Bump ?v= here and VERSION in sw.js together, so phones never mix old and new files. -->
+<script src="data/workouts.js?v=4"></script>
+<script src="data/library-v0.3.js?v=4"></script>
+<script src="data/chat.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>

@@ -7,16 +7,20 @@
   var params = new URLSearchParams(location.search);
   var SPEED = Math.max(1, Math.min(200, Number(params.get("speed")) || 1)); // ?speed=30 for testing
   var STORE_KEY = "sf.v1";
-  var LEVELS = DATA.progression.levels;
+  var PROG = DATA.progression, STEPS = PROG.steps, LEVELS = PROG.levels, DAY = 864e5;
+  var MIN_WORK_DONE = 0.9; // a workout counts toward moving up only if this share of its work time was really done (not skipped)
   var LEVEL_NAMES = { easier: "Easier", standard: "Standard", harder: "Harder" };
 
   /* ---------- storage (wrapped: storage can throw or be empty) ---------- */
   var state = load();
-  function defaults() { return { screened: false, screenAnswers: {}, level: "standard", easyStreak: 0, lastMin: 30, history: [] }; }
+  function defaults() { return { screened: false, screenAnswers: {}, screenedAt: null, step: PROG.start_step, pick: null, lastStepUp: null, layoffFor: null, soreFor: null, notice: "", lastMin: 30, history: [] }; }
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(STORE_KEY));
-      if (s && typeof s === "object") { var d = defaults(); for (var k in d) if (!(k in s)) s[k] = d[k]; return s; }
+      if (s && typeof s === "object") {
+        if (!("step" in s)) s.step = s.level === "easier" ? 1 : PROG.start_step; // saved before the 6 steps existed
+        delete s.level; delete s.easyStreak;
+        var d = defaults(); for (var k in d) if (!(k in s)) s[k] = d[k]; return s; }
     } catch (e) {}
     return defaults();
   }
@@ -30,16 +34,66 @@
   function blockLabel(b, idx, w) {
     if (b.type === "warmup") return "Warm-up";
     if (b.type === "cooldown") return "Cool-down";
+    if (b.title) return b.title;
     var mains = w.blocks.filter(function (x) { return x.type === "main"; });
     return mains.length > 1 ? "Circuit " + (mains.indexOf(b) + 1) : "Main circuit";
   }
 
-  /* Variant chosen for a base exercise: session swap > level setting > base. */
+  /* ---------- the 6 steps ----------
+   * state.step = earned step (1-6). state.pick = an easier version chosen by hand for now; it never changes the earned step. */
+  function stepInfo(n) { return STEPS[n - 1]; }
+  function stepOf(level) { return STEPS.filter(function (s) { return s.level === level; })[0].step; }
+  function rank(level) { return LEVELS.indexOf(level); }
+  function maxStep() { return maxLevel() === "harder" ? STEPS.length : PROG.moderate_only_max_step; }
+  function activeStep() { return state.pick ? Math.min(state.step, stepOf(state.pick)) : state.step; }
+  function level() { return stepInfo(activeStep()).level; }
+  function setStep(n) {
+    state.step = Math.max(1, Math.min(maxStep(), n));
+    if (state.pick && rank(state.pick) >= rank(stepInfo(state.step).level)) state.pick = null;
+  }
+  function stepText(n) { var s = stepInfo(n); return LEVEL_NAMES[s.level] + " moves, " + s.work_s + "s work / " + s.rest_s + "s rest"; }
+  function when(e) { return new Date(e.date).getTime(); }
+  /* Work/rest for one move: strength blocks follow the step, everything else stays as written. */
+  function times(b, st) { return b.kind === PROG.step_timing_applies_to ? stepInfo(activeStep()) : st; }
+  /* 14+ days since the last workout: one step down, once per break. */
+  function checkLayoff() {
+    var last = state.history[0];
+    if (!last || state.layoffFor === last.date || Date.now() - when(last) < PROG.layoff_days * DAY) return;
+    state.layoffFor = last.date;
+    var from = state.step; setStep(from - PROG.layoff_steps_down);
+    state.notice = "Welcome back! It's been a while, so " + (state.step < from ? "you're starting one step easier." : "take it easy today.");
+    save();
+  }
+  /* Called after a finished workout rated Easy (history[0] is that workout). Returns the message to show. */
+  function tryStepUp() {
+    var h = state.history, e = h[0], prev = h[1], now = Date.now();
+    if (state.step >= maxStep()) return maxLevel() === "harder" ? "You're on the top step. More workouts are coming."
+      : "Nice. We'll stay at this step. Ask your doctor before you push harder.";
+    if (e.step < state.step) return "Nice. You used an easier version, so your step stays the same. Try " + LEVEL_NAMES[stepInfo(state.step).level] + " next time if you feel ready.";
+    var counts = function (x) { return x && x.completed && x.rating === "easy" && x.step === state.step; };
+    if (!counts(prev) || when(e) - when(prev) > PROG.easy_sessions_within_days * DAY) return "Noted. One more finished workout rated \"Easy\" within a week and we'll move you up.";
+    if (state.lastStepUp && now - new Date(state.lastStepUp).getTime() < PROG.min_days_between_step_ups * DAY) return "Great work. You moved up less than a week ago, so we'll hold this step a little longer.";
+    if (firstLongerThisWeek()) return "Great work. You tried a longer workout this week, so we'll hold your step for now. One change at a time.";
+    setStep(state.step + 1); state.lastStepUp = new Date().toISOString();
+    return "Moving you up to step " + state.step + ": " + stepText(state.step) + ".";
+  }
+  /* True if, in the last 7 days, the user finished a longer workout than they ever had before. */
+  function firstLongerThisWeek() {
+    var longest = 0, hit = false;
+    state.history.slice().reverse().forEach(function (e) {
+      if (!e.completed) return;
+      if (longest && e.planned > longest && Date.now() - when(e) < 7 * DAY) hit = true;
+      longest = Math.max(longest, e.planned);
+    });
+    return hit;
+  }
+
+  /* Variant chosen for a base exercise: session swap > current step's version > base. */
   function resolve(base, swaps) {
     if (swaps && swaps[base]) return swaps[base];
     var ex = EX[base];
-    if (state.level === "easier" && ex.easier) return ex.easier;
-    if (state.level === "harder" && ex.harder) return ex.harder;
+    if (level() === "easier" && ex.easier) return ex.easier;
+    if (level() === "harder" && ex.harder) return ex.harder;
     return base;
   }
 
@@ -53,9 +107,10 @@
       var rounds = b.format === "circuit" ? (b.rounds || 1) : 1;
       for (var r = 1; r <= rounds; r++) {
         b.steps.forEach(function (st) {
-          segs.push({ kind: "work", seconds: st.work_s, base: st.exercise_id, note: st.note || "", block: label,
+          var t = times(b, st);
+          segs.push({ kind: "work", seconds: t.work_s, breather: b.type === "main" && b.format !== "circuit", base: st.exercise_id, note: st.note || "", block: label,
             round: b.format === "circuit" ? "Round " + r + " of " + rounds : "" });
-          if (st.rest_s > 0) segs.push({ kind: "rest", seconds: st.rest_s, block: label, round: "" });
+          if (t.rest_s > 0) segs.push({ kind: "rest", seconds: t.rest_s, block: label, round: "" });
         });
         if (r < rounds && b.rest_between_rounds_s > 0) segs.push({ kind: "rest", seconds: b.rest_between_rounds_s, block: label, round: "Round " + r + " done" });
       }
@@ -82,7 +137,7 @@
     });
     current = name;
     if (name === "progress") renderProgress();
-    if (name === "workout") renderPicker();
+    if (name === "workout") { checkLayoff(); renderPicker(); }
     window.scrollTo(0, 0);
   }
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
@@ -91,28 +146,48 @@
   Array.prototype.forEach.call(document.querySelectorAll("[data-disclaimer]"), function (p) { p.textContent = CHAT.disclaimer; });
 
   /* ---------- safety screen ---------- */
+  function outcome() { return CHAT.outcomes[state.screenResult] || { can_start: false }; }
+  function screenedOk() { return screenCurrent() && outcome().can_start; }
+  /* Answers count for this version of the questions, and for one year. */
+  function screenCurrent() { return state.screened && state.screenVersion === CHAT.screening_version && Date.now() - new Date(state.screenedAt || 0).getTime() < 365 * DAY; }
+  function maxLevel() { return outcome().max_level || "standard"; }
   function renderSafety() {
-    var ol = $("screening"); ol.innerHTML = "";
-    var answers = {};
-    CHAT.screening.forEach(function (q) {
-      var li = el("li"); li.appendChild(el("div", null, q.question));
-      var row = el("div", { class: "yn" });
+    var ol = $("screening"), adv = $("screening-advice"), btn = $("safety-continue"), answers = {}, cleared = false;
+    function add(q) {
+      var li = el("li", { "data-li": q.id }), row = el("div", { class: "yn" });
+      li.appendChild(el("div", null, q.question));
       ["Yes", "No"].forEach(function (lbl) {
         var b = el("button", { class: "btn small", "aria-pressed": "false", "data-q": q.id, "data-a": lbl.toLowerCase() }, lbl);
         b.addEventListener("click", function () {
-          answers[q.id] = lbl === "Yes";
+          answers[q.id] = lbl === "Yes"; cleared = false;
           Array.prototype.forEach.call(row.children, function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
-          var done = CHAT.screening.every(function (qq) { return qq.id in answers; });
-          var anyYes = Object.keys(answers).some(function (k) { return answers[k]; });
-          $("screening-advice").hidden = !anyYes;
-          $("screening-advice").textContent = CHAT.screening_advice;
-          $("safety-continue").disabled = !done;
+          update();
         });
         row.appendChild(b);
       });
       li.appendChild(row); ol.appendChild(li);
-    });
-    $("safety-continue").onclick = function () { state.screened = true; state.screenAnswers = answers; save(); show("workout"); };
+    }
+    function update() {
+      var f = CHAT.screening_followup, open = ol.querySelector("[data-li=" + f.id + "]");
+      if (answers[f.show_if_yes] && !open) add(f);
+      if (!answers[f.show_if_yes] && open) { open.remove(); delete answers[f.id]; }
+      var qs = CHAT.screening.concat(answers[f.show_if_yes] ? [f] : []);
+      var done = qs.every(function (q) { return q.id in answers; }), key = done ? CHAT.screen(answers) : null, o = CHAT.outcomes[key];
+      if (answers.symptoms) { key = "see_doctor"; o = CHAT.outcomes[key]; }
+      adv.hidden = !o; adv.textContent = o ? o.text : "";
+      if (o && o.confirm) {
+        var lab = el("label"), cb = el("input", { type: "checkbox", id: "cleared" });
+        cb.checked = cleared; cb.addEventListener("change", function () { cleared = cb.checked; });
+        lab.appendChild(cb); lab.appendChild(document.createTextNode(" " + o.confirm)); adv.appendChild(el("br")); adv.appendChild(lab);
+      }
+      btn.disabled = !done;
+      btn.onclick = function () {
+        state.screened = true; state.screenedAt = new Date().toISOString(); state.screenVersion = CHAT.screening_version; state.screenAnswers = answers;
+        state.screenResult = o.confirm && cleared ? o.after_confirm : key;
+        setStep(state.step); save(); show("workout");
+      };
+    }
+    ol.innerHTML = ""; adv.hidden = true; btn.disabled = true; CHAT.screening.forEach(add);
   }
 
   /* ---------- picker ---------- */
@@ -122,35 +197,57 @@
       b.setAttribute("aria-checked", Number(b.dataset.min) === selMin ? "true" : "false");
     });
     Array.prototype.forEach.call(document.querySelectorAll("#level-seg button"), function (b) {
-      b.setAttribute("aria-pressed", b.dataset.level === state.level ? "true" : "false");
+      b.setAttribute("aria-pressed", b.dataset.level === level() ? "true" : "false");
+      b.disabled = rank(b.dataset.level) > rank(stepInfo(state.step).level);
     });
+    $("notice").hidden = !state.notice; $("notice").textContent = state.notice;
+    renderSore(false);
     var w = workoutFor(selMin), box = $("summary");
     box.innerHTML = "";
+    $("today-check").className = screenedOk() ? "hint" : "warn"; $("today-check").textContent = screenedOk() ? CHAT.today_check : outcome().text || "Please finish the health check first.";
     if (!w) { box.textContent = "No workout yet for this length."; $("start").disabled = true; return; }
-    $("start").disabled = false;
-    var h = el("h3", null, w.title);
-    h.appendChild(el("span", { class: "tag" + (w.status === "programmer" ? " real" : "") }, w.status === "programmer" ? "from Programmer" : "placeholder"));
-    box.appendChild(h);
+    $("start").disabled = !screenedOk();
+    box.appendChild(el("h3", null, w.title));
     box.appendChild(el("div", { class: "hint" }, fmt(totalSeconds(w)) + " total · " + w.intensity_target));
     var ul = el("ul");
     w.blocks.forEach(function (b, i) {
       var names = [], seen = {};
       b.steps.forEach(function (s) { var id = resolve(s.exercise_id); if (!seen[id]) { seen[id] = 1; names.push(EX[id].name); } });
       var secs = b.steps.reduce(function (a, s) { return a + s.work_s + s.rest_s; }, 0) * (b.rounds || 1) + (b.rest_between_rounds_s || 0) * ((b.rounds || 1) - 1);
-      var head = blockLabel(b, i, w) + (b.format === "circuit" ? " (" + b.rounds + " rounds, " + b.steps[0].work_s + "s on / " + b.steps[0].rest_s + "s off)" : "") + " · " + fmt(secs);
+      var head = blockLabel(b, i, w) + (b.format === "circuit" ? " (" + b.rounds + (b.rounds === 1 ? " round, " : " rounds, ") + times(b, b.steps[0]).work_s + "s work / " + times(b, b.steps[0]).rest_s + "s rest)" : "") + " · " + fmt(secs);
       var li = el("li"); li.appendChild(el("b", null, head)); li.appendChild(el("div", null, names.join(", ")));
       ul.appendChild(li);
     });
     box.appendChild(ul);
     box.appendChild(el("div", { class: "hint" }, "Equipment: " + w.equipment.join(", ")));
-    $("level-hint").textContent = state.level === "standard" ? "Standard versions. Tap Easier or Harder any time during the workout to swap a move."
-      : LEVEL_NAMES[state.level] + " versions where one exists. You can still swap any move during the workout.";
+    $("level-hint").textContent = state.pick ? "You're using an easier version for now. Your step (" + state.step + " of " + STEPS.length + ") is saved."
+      : "Step " + state.step + " of " + STEPS.length + ": " + stepText(state.step) + "." +
+        (maxLevel() !== "harder" ? " Harder moves stay off based on your health check." : state.step < stepOf("harder") ? " Harder unlocks at step " + stepOf("harder") + "." : "");
   }
+  /* "Too sore to move normally" drops one step, once per workout, and only in the week after it. */
+  function renderSore(open) {
+    var last = state.history[0], can = screenedOk() && last && state.soreFor !== last.date && Date.now() - when(last) < 7 * DAY;
+    $("sore-open").hidden = !can || open; $("sore-box").hidden = !can || !open;
+  }
+  $("sore-open").addEventListener("click", function () { renderSore(true); });
+  $("sore-no").addEventListener("click", function () { renderSore(false); });
+  $("sore-yes").addEventListener("click", function () {
+    var from = state.step; state.soreFor = state.history[0].date;
+    setStep(activeStep() - PROG.limiting_soreness_steps_down);
+    state.notice = "Wait until you can move normally before your next workout. " + (state.step < from ? "We've moved you to step " + state.step + " for when you're back." : "You're already on the easiest step.");
+    save(); renderPicker(); window.scrollTo(0, 0);
+  });
   Array.prototype.forEach.call(document.querySelectorAll(".dur"), function (b) {
     b.addEventListener("click", function () { selMin = Number(b.dataset.min); state.lastMin = selMin; save(); renderPicker(); });
   });
   Array.prototype.forEach.call(document.querySelectorAll("#level-seg button"), function (b) {
-    b.addEventListener("click", function () { state.level = b.dataset.level; state.easyStreak = 0; save(); renderPicker(); });
+    b.addEventListener("click", function () {
+      state.pick = b.dataset.level === stepInfo(state.step).level ? null : b.dataset.level; save(); renderPicker();
+    });
+  });
+  $("recheck").addEventListener("click", function () {
+    state.screened = false; save(); // the old answers stop counting as soon as a retake starts
+    renderSafety(); show("safety");
   });
   $("start").addEventListener("click", function () { startWorkout(workoutFor(selMin)); });
 
@@ -179,8 +276,11 @@
   /* ---------- player ---------- */
   var P = null; // player state
   function startWorkout(w) {
-    P = { w: w, segs: buildTimeline(w), i: 0, remaining: 0, endsAt: 0, paused: false, swaps: {}, timer: null, lastWhole: null, halfBeeped: false, startedAt: Date.now() };
+    if (!screenedOk()) { renderSafety(); return show("safety"); }
+    state.notice = ""; save();
+    P = { w: w, segs: buildTimeline(w), i: 0, remaining: 0, endsAt: 0, paused: false, swaps: {}, timer: null, lastWhole: null, halfBeeped: false, workDone: 0, activeSec: 0 };
     P.total = P.segs.reduce(function (a, s) { return a + s.seconds; }, 0);
+    P.workTotal = P.segs.reduce(function (a, s) { return a + (s.kind === "work" ? s.seconds : 0); }, 0);
     show("player"); keepAwake(true); beep(660, 120);
     goTo(0);
     P.timer = setInterval(tick, 100);
@@ -200,7 +300,7 @@
     var view = $("view-player");
     view.classList.toggle("is-rest", s.kind === "rest");
     $("pl-phase").className = "phase " + s.kind;
-    $("pl-phase").textContent = s.kind === "work" ? "Work" : s.kind === "rest" ? "Rest" : "Get ready";
+    $("pl-phase").textContent = s.breather ? "Breather" : s.kind === "work" ? "Work" : s.kind === "rest" ? "Rest" : "Get ready";
     $("pl-block").textContent = s.block + (s.round ? " · " + s.round : "");
     var base = s.kind === "rest" ? (nextWork(P.i) || {}).base : s.base;
     var id = base ? resolve(base, P.swaps) : null;
@@ -216,7 +316,7 @@
     // swap buttons
     var fb = focusBase(), fid = fb ? resolve(fb, P.swaps) : null;
     $("pl-easier").disabled = !(fid && EX[fid].easier);
-    $("pl-harder").disabled = !(fid && EX[fid].harder);
+    $("pl-harder").disabled = !(fid && canHarder(fb, fid));
     $("pl-swap").style.visibility = fid && (EX[fid].easier || EX[fid].harder) ? "visible" : "hidden";
     // next-up preview: the next work segment after this one
     var nx = P.segs[P.i + 1], nxt = $("pl-next"); nxt.innerHTML = "";
@@ -238,9 +338,15 @@
     $("pl-left").textContent = fmt(left) + " left";
     $("pl-bar").style.width = (100 * (1 - left / P.total)).toFixed(1) + "%";
   }
+  function syncClock() { // update the countdown and log time really spent (skipped time isn't logged)
+    var before = P.remaining;
+    P.remaining = Math.max(0, (P.endsAt - performance.now()) * SPEED / 1000);
+    var spent = Math.max(0, before - P.remaining);
+    P.activeSec += spent; if (P.segs[P.i].kind === "work") P.workDone += spent;
+  }
   function tick() {
     if (!P || P.paused) return;
-    P.remaining = Math.max(0, (P.endsAt - performance.now()) * SPEED / 1000);
+    syncClock();
     var whole = Math.ceil(P.remaining), s = P.segs[P.i];
     if (whole !== P.lastWhole) {
       if (whole <= 3 && whole >= 1) { beep(880, 90); buzz(40); }
@@ -257,12 +363,14 @@
   }
   function setPaused(on) {
     if (!P) return;
-    if (on) { P.paused = true; P.remaining = Math.max(0, (P.endsAt - performance.now()) * SPEED / 1000); }
+    if (on) { if (!P.paused) syncClock(); P.paused = true; }
     else { P.paused = false; P.endsAt = performance.now() + P.remaining * 1000 / SPEED; }
     $("pause-overlay").hidden = !on;
     $("pl-pause").textContent = on ? "▶" : "⏸";
     keepAwake(!on);
   }
+  $("stop-title").textContent = CHAT.stop_if.title; $("stop-action").textContent = CHAT.stop_if.action;
+  CHAT.stop_if.items.forEach(function (s) { $("stop-list").appendChild(el("li", null, s)); });
   $("pl-pause").addEventListener("click", function () { setPaused(!P.paused); });
   $("ov-resume").addEventListener("click", function () { setPaused(false); });
   $("ov-end").addEventListener("click", function () { setPaused(false); finish(false); });
@@ -274,10 +382,12 @@
     var elapsed = P.segs[P.i].seconds - P.remaining;
     goTo(elapsed > 3 || P.i === 0 ? P.i : P.i - 1);
   });
+  function canHarder(base, id) { return !!EX[id].harder && (stepInfo(state.step).level === "harder" || (id !== base && EX[base].easier === id)); }
   function swap(dir) {
     var fb = focusBase(); if (!fb) return;
-    var cur = resolve(fb, P.swaps), to = EX[cur][dir];
+    var cur = resolve(fb, P.swaps), to = dir === "harder" && !canHarder(fb, cur) ? null : EX[cur][dir];
     if (!to) return;
+    if (dir === "harder" && EX[fb].easier === cur) to = fb; // come back to the planned move, not a look-alike
     P.swaps[fb] = to; beep(700, 60); render();
   }
   $("pl-easier").addEventListener("click", function () { swap("easier"); });
@@ -285,12 +395,13 @@
 
   function finish(completed) {
     clearInterval(P.timer); keepAwake(false);
-    var doneSec = P.total - remainingTotal();
+    var doneSec = P.activeSec, reachedEnd = completed;
+    completed = reachedEnd && P.workDone >= P.workTotal * MIN_WORK_DONE;
     var entry = { date: new Date().toISOString(), workout_id: P.w.id, title: P.w.title, minutes: Math.round(doneSec / 60),
-      planned: P.w.duration_min, completed: completed, level: state.level, swaps: P.swaps, rating: null };
+      planned: P.w.duration_min, completed: completed, step: activeStep(), level: level(), swaps: P.swaps, rating: null };
     if (doneSec >= 60) { state.history.unshift(entry); state.history = state.history.slice(0, 200); save(); }
     P.entry = doneSec >= 60 ? entry : null;
-    $("done-title").textContent = completed ? "Workout complete!" : "Workout ended";
+    $("done-title").textContent = reachedEnd ? "Workout complete!" : "Workout ended";
     $("done-sub").textContent = completed ? "Nice work: " + P.w.duration_min + " minutes done." : "You did " + Math.round(doneSec / 60) + " of " + P.w.duration_min + " minutes. That still counts.";
     $("done-msg").textContent = ""; $("done-home").hidden = true;
     Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) { b.setAttribute("aria-pressed", "false"); b.disabled = false; });
@@ -299,19 +410,14 @@
   }
   Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) {
     b.addEventListener("click", function () {
-      var r = b.dataset.rate, msg = "", idx = LEVELS.indexOf(state.level);
+      var r = b.dataset.rate, msg;
       if (P && P.entry) P.entry.rating = r;
       if (r === "easy") {
-        state.easyStreak += 1;
-        if (state.easyStreak >= DATA.progression.up_after_easy && idx < LEVELS.length - 1) {
-          state.level = LEVELS[idx + 1]; state.easyStreak = 0; msg = "Moving you up: next time you'll get the " + LEVEL_NAMES[state.level] + " versions.";
-        } else if (idx === LEVELS.length - 1) msg = "You're on the hardest versions we have. More workouts are coming.";
-        else msg = "Noted. One more \"Easy\" and we'll move you up.";
+        msg = P && P.entry && P.entry.completed ? tryStepUp() : "Noted. Only finished workouts count toward moving up.";
       } else if (r === "hard") {
-        state.easyStreak = 0;
-        if (idx > 0) { state.level = LEVELS[idx - 1]; msg = "Got it: next time you'll get the " + LEVEL_NAMES[state.level] + " versions."; }
-        else msg = "You're on the easiest versions. Take longer rests if you need them; that's fine.";
-      } else { state.easyStreak = 0; msg = "Great. We'll keep it the same next time."; }
+        var from = activeStep(); setStep(from - PROG.down_after_hard);
+        msg = from > 1 ? "Got it. Next time is step " + state.step + ": " + stepText(state.step) + "." : "You're on the easiest step. Pause whenever you need to; that's fine.";
+      } else msg = "Great. We'll keep it the same next time.";
       save();
       Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); x.disabled = true; });
       $("done-msg").textContent = msg; $("done-home").hidden = false;
@@ -326,13 +432,16 @@
     $("st-total").textContent = h.length;
     $("st-week").textContent = h.filter(function (e) { return new Date(e.date) >= monday; }).length;
     $("st-min").textContent = h.reduce(function (a, e) { return a + (e.minutes || 0); }, 0);
-    $("st-level").textContent = LEVEL_NAMES[state.level];
+    $("st-level").textContent = "Step " + state.step + " of " + STEPS.length;
+    $("st-step").textContent = stepText(state.step);
+    var bar = $("step-bar"); bar.innerHTML = "";
+    STEPS.forEach(function (x) { bar.appendChild(el("i", { class: x.step <= state.step ? "on" : "" })); });
     var ul = $("history"); ul.innerHTML = "";
     if (!h.length) { ul.appendChild(el("li", null, "No workouts yet. Your history will show up here.")); return; }
     h.slice(0, 50).forEach(function (e) {
       var li = el("li"), left = el("div");
       left.appendChild(el("div", null, e.title));
-      left.appendChild(el("small", null, new Date(e.date).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) + " · " + LEVEL_NAMES[e.level] + (e.rating ? " · rated " + ({ easy: "Easy", right: "Just right", hard: "Too hard" })[e.rating] : "")));
+      left.appendChild(el("small", null, new Date(e.date).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) + " · " + (e.step ? "Step " + e.step : LEVEL_NAMES[e.level]) + (e.rating ? " · rated " + ({ easy: "Easy", right: "Just right", hard: "Too hard" })[e.rating] : "")));
       li.appendChild(left);
       li.appendChild(el("b", null, e.minutes + " min" + (e.completed ? "" : "*")));
       ul.appendChild(li);
@@ -346,9 +455,11 @@
   function norm(t) { return " " + t.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9' ]/g, " ").replace(/\s+/g, " ") + " "; }
   function answer(q) {
     var n = norm(q), raw = q.toLowerCase();
-    function hit(list) { return list.filter(function (e) { return e.keywords.some(function (k) { return raw.indexOf(k) >= 0 || n.indexOf(" " + k + " ") >= 0; }); })[0]; }
-    var s = hit(CHAT.safety); if (s) return { text: s.answer, safety: true };
-    var f = hit(CHAT.faq); if (f) return { text: f.answer };
+    var s = CHAT.find(q, "safety"); if (s) return s;
+    var move = exercise(n); if (move && /how (do|to)|show me|what is/.test(raw)) return move;
+    return CHAT.find(q, "faq") || move || { text: CHAT.fallback };
+  }
+  function exercise(n) {
     var nPlain = n.replace(/s /g, " "); // squats -> squat
     for (var i = 0; i < exIndex.length; i++) {
       var k = " " + exIndex[i].key + " ";
@@ -359,25 +470,33 @@
         return { text: t };
       }
     }
-    return { text: CHAT.fallback };
+    return null;
   }
-  function addMsg(text, who, safety) {
+  function addMsg(text, who, safety, source) {
     var m = el("div", { class: "msg " + who + (safety ? " safety" : "") }, text);
+    if (source) { m.appendChild(el("br")); m.appendChild(el("a", { href: source, target: "_blank", rel: "noopener" }, "Source")); }
     $("chat-log").appendChild(m);
     window.scrollTo(0, document.documentElement.scrollHeight);
   }
   addMsg("Hi! Ask me about an exercise, soreness, how often to train, or what to do if something feels wrong.", "bot");
+  function chip(label, fn, cls) { var b = el("button", { type: "button", class: "btn small " + (cls || "") }, label); b.addEventListener("click", fn); $("chips").appendChild(b); }
+  chip("Something feels wrong", function () { addMsg(CHAT.stop_if.title + "\n- " + CHAT.stop_if.items.join("\n- ") + "\n\n" + CHAT.stop_if.action, "bot", true); }, "danger");
+  ["how_often", "sore", "effort", "eat_before", "results"].forEach(function (id) {
+    var f = CHAT.faq.filter(function (x) { return x.id === id; })[0];
+    chip(f.q, function () { addMsg(f.q, "me"); addMsg(f.answer, "bot", false, f.source); });
+  });
   $("chat-form").addEventListener("submit", function (e) {
     e.preventDefault();
     var q = $("chat-input").value.trim(); if (!q) return;
     $("chat-input").value = "";
     addMsg(q, "me");
-    var a = answer(q); addMsg(a.text, "bot", a.safety); // synchronous: replies stay in order
+    var a = answer(q); addMsg(a.text, "bot", a.safety, a.source); // synchronous: replies stay in order
   });
 
   /* ---------- start ---------- */
   renderSafety();
-  show(state.screened ? "workout" : "safety");
+  checkLayoff();
+  show(screenCurrent() ? "workout" : "safety");
 
   try {
     if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {

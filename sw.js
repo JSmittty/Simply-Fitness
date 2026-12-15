@@ -1,9 +1,11 @@
 /* Simply Fitness service worker: network first, cached copy when offline. */
-const CACHE = "simply-fitness-v2";
-const FILES = ["./", "index.html", "css/style.css", "js/app.js", "data/workouts.js", "data/chat.js",
+const VERSION = "4"; // must match ?v= in index.html
+const CACHE = "simply-fitness-v" + VERSION;
+const FILES = ["./", "index.html", "css/style.css?v=" + VERSION, "js/app.js?v=" + VERSION,
+  "data/workouts.js?v=" + VERSION, "data/library-v0.3.js?v=" + VERSION, "data/chat.js?v=" + VERSION,
   "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))

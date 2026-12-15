@@ -100,3 +100,25 @@ h2 { font-size: 1.4rem; margin: 12px 0; }
 .tabs button[aria-current="page"] { color: var(--accent); }
 body.in-player .tabs, body.in-safety .tabs { display: none; }
 body.in-player, body.in-safety { padding-bottom: 0; }
+
+/* chat & safety v1 */
+#chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.msg a { color: inherit; font-size: .85em; }
+#stop-list { text-align: left; margin: 0; padding-left: 20px; }
+#stop-action { margin: 0; }
+
+/* steps, notices */
+.notice { background: #17402f; border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.morerow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.step-bar { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; margin: 10px 0; }
+.step-bar i { height: 8px; border-radius: 99px; background: var(--line); }
+.step-bar i.on { background: var(--accent); }
+#screening-advice label { display: flex; gap: 10px; align-items: center; min-height: 44px; margin-top: 6px; color: var(--text); }
+#screening-advice input { width: 22px; height: 22px; flex: none; }
+.overlay-box { max-height: 100%; overflow-y: auto; }
+@media (max-height: 680px) { /* small phones: keep Resume and End on screen with the stop list */
+  .overlay { padding: 8px; }
+  .overlay-box { gap: 6px; padding: 12px; font-size: .85rem; line-height: 1.3; }
+  .overlay-box .btn { padding: 8px; min-height: 44px; }
+}
+.seg button:disabled { opacity: .35; cursor: default; }
