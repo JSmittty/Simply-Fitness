@@ -1,8 +1,9 @@
 /* Simply Fitness service worker: network first, cached copy when offline. */
-const VERSION = "4"; // must match ?v= in index.html
+const VERSION = "5"; // must match ?v= in index.html
 const CACHE = "simply-fitness-v" + VERSION;
 const FILES = ["./", "index.html", "css/style.css?v=" + VERSION, "js/app.js?v=" + VERSION,
-  "data/workouts.js?v=" + VERSION, "data/library-v0.3.js?v=" + VERSION, "data/chat.js?v=" + VERSION,
+  "data/workouts.js?v=" + VERSION, "data/library-v0.3.js?v=" + VERSION, "data/library-v0.4.js?v=" + VERSION, "data/chat.js?v=" + VERSION,
+  "js/howto.js?v=" + VERSION, "js/custom.js?v=" + VERSION,
   "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
@@ -14,8 +15,10 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith(fetch(e.request).then(res => {
-    const copy = res.clone();
-    caches.open(CACHE).then(c => c.put(e.request, copy));
+    if (res.status === 200) { // skip errors and partial video responses
+      const copy = res.clone();
+      caches.open(CACHE).then(c => c.put(e.request, copy));
+    }
     return res;
   }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match("index.html"))));
 });

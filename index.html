@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#111418">
-<meta name="description" content="Simple 30, 45 and 60-minute follow-along workouts.">
+<meta name="description" content="Simple 30, 45 and 60-minute follow-along workouts, or build your own.">
 <title>Simply Fitness</title>
 <meta name="claude:search" content="A mobile follow-along workout app with 30, 45 and 60-minute bodyweight workouts. Pick a length, then follow a big countdown timer with the current exercise, coaching cues, next-up preview and easier or harder swaps. Tracks workout history and has a simple question-and-answer chat. Similar to an interval timer or home workout app.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css?v=4">
+<link rel="stylesheet" href="css/style.css?v=5">
 </head>
 <body>
 <header class="top">
@@ -28,9 +28,39 @@
     <button id="safety-continue" class="btn primary" disabled>Continue</button>
   </section>
 
-  <!-- Workout picker -->
+  <!-- Start screen -->
+  <section id="view-home" class="view" hidden>
+    <h2>Choose your workout</h2>
+    <p id="home-notice" class="notice" role="status" hidden></p>
+    <div id="home-resume" class="card" hidden></div>
+    <div class="choices">
+      <div class="choice">
+        <h3>Guided workout</h3>
+        <p>We pick the moves and run the clock.</p>
+        <div class="choice-btns">
+          <button class="btn primary" data-guided="30">30 min</button>
+          <button class="btn primary" data-guided="45">45 min</button>
+          <button class="btn primary" data-guided="60">60 min</button>
+        </div>
+      </div>
+      <div class="choice">
+        <h3>Build your own</h3>
+        <p>You pick the moves, sets and rest.</p>
+        <div class="choice-btns">
+          <button id="home-build" class="btn primary">Build a workout</button>
+          <button id="home-mine" class="btn" data-go="mine" hidden></button>
+        </div>
+      </div>
+    </div>
+    <p id="home-check"></p>
+    <button class="btn small" data-recheck>Retake health check</button>
+    <p class="hint">Retake the check if your health changes. We'll ask again every year.</p>
+  </section>
+
+  <!-- Guided workout details -->
   <section id="view-workout" class="view" hidden>
-    <h2>Choose your time</h2>
+    <button class="btn small back" data-go="home">‹ Back</button>
+    <h2>Guided workout</h2>
     <p id="notice" class="notice" role="status" hidden></p>
     <p id="today-check"></p>
     <div class="durations" role="radiogroup" aria-label="Workout length">
@@ -51,13 +81,70 @@
     <button id="start" class="btn primary big">Start workout</button>
     <div class="morerow">
       <button id="sore-open" class="btn small" hidden>Too sore to move normally?</button>
-      <button id="recheck" class="btn small">Retake health check</button>
+      <button data-recheck class="btn small">Retake health check</button>
     </div>
     <div id="sore-box" class="card" hidden>
       <p>Is soreness still making it hard to move normally? We'll drop you one step, and you should rest until it eases. Dark urine or severe pain: get medical care today.</p>
       <div class="yn"><button id="sore-yes" class="btn small">Yes, one step easier</button><button id="sore-no" class="btn small">Never mind</button></div>
     </div>
     <p class="hint">Retake the check if your health changes. We'll ask again every year.</p>
+  </section>
+
+  <!-- Build your own: saved workouts -->
+  <section id="view-mine" class="view" hidden>
+    <button class="btn small back" data-go="home">‹ Back</button>
+    <h2>My workouts</h2>
+    <p class="warn" data-blocked hidden></p>
+    <div id="mine-list"></div>
+    <button id="mine-new" class="btn big">+ New workout</button>
+    <p class="hint">Saved on this device only. Clearing your browser data deletes them.</p>
+  </section>
+
+  <!-- Build your own: builder -->
+  <section id="view-builder" class="view" hidden>
+    <button class="btn small back" data-go="home">‹ Back</button>
+    <h2>Build your own</h2>
+    <label class="field">Name<input id="b-name" type="text" maxlength="40" autocomplete="off" placeholder="My workout"></label>
+    <div id="b-total" class="card total" aria-live="polite"></div>
+    <div id="b-nudges"></div>
+    <label class="check"><input id="b-warm" type="checkbox"><span>Warm-up <small>5 min</small></span></label>
+    <ol id="b-items" class="b-items"></ol>
+    <button id="b-add" class="btn big">+ Add exercises</button>
+    <label class="check"><input id="b-cool" type="checkbox"><span>Cool-down <small>4½ min</small></span></label>
+    <label class="check"><input id="b-remind" type="checkbox"><span>Rest reminder <small>a soft beep at the suggested rest; you still choose when to go</small></span></label>
+    <p class="warn" data-blocked hidden></p>
+    <p id="b-msg" class="hint" role="status"></p>
+    <div class="two"><button id="b-save" class="btn">Save</button><button id="b-start" class="btn primary">Start</button></div>
+    <button class="btn small danger" data-stoplist>Something feels wrong</button>
+  </section>
+
+  <!-- Build your own: exercise library -->
+  <section id="view-library" class="view" hidden>
+    <button class="btn small back" data-go="builder">‹ Back to workout</button>
+    <h2>Add exercises</h2>
+    <div id="lib-groups" class="lib-groups" role="group" aria-label="Muscle group"></div>
+    <label class="check"><input id="lib-nofloor" type="checkbox"><span>No floor moves</span></label>
+    <p id="lib-note" class="hint"></p>
+    <div id="lib-list"></div>
+    <div class="lib-bar"><button id="lib-done" class="btn primary big" data-go="builder"></button></div>
+  </section>
+
+  <!-- Player for custom workouts -->
+  <section id="view-custom" class="view player" hidden>
+    <div class="pl-top"><span id="c-where"></span><span id="c-total"></span></div>
+    <div class="progress"><div id="c-bar"></div></div>
+    <div id="c-phase" class="phase"></div>
+    <div id="c-big" class="timer"></div>
+    <div id="c-sub" class="c-sub"></div>
+    <div id="c-name" class="exname"></div>
+    <ul id="c-cues" class="cues"></ul>
+    <div class="swap"><button id="c-swap" class="btn small">Swap</button><button id="c-howto" class="btn small"></button></div>
+    <button id="c-main" class="btn primary big"></button>
+    <div id="c-more" class="c-more"></div>
+    <label id="c-remind-row" class="check"><input id="c-remind" type="checkbox"><span>Remind me at the suggested rest</span></label>
+    <div class="next" id="c-next"></div>
+    <div class="c-more stickybar"><button id="c-wrong" class="btn small danger">Something feels wrong</button><button id="c-end" class="btn small">Pause or end</button></div>
+    <div class="stopcard"><b data-stop-title></b><ul data-stop-list></ul><p data-stop-action></p></div>
   </section>
 
   <!-- Player -->
@@ -73,6 +160,7 @@
     <ul id="pl-cues" class="cues"></ul>
     <div class="swap" id="pl-swap">
       <button id="pl-easier" class="btn small">◀ Easier</button>
+      <button id="pl-howto" class="btn small">How to</button>
       <button id="pl-harder" class="btn small">Harder ▶</button>
     </div>
     <div class="next" id="pl-next"></div>
@@ -81,14 +169,7 @@
       <button id="pl-pause" class="btn ctl main" aria-label="Pause">⏸</button>
       <button id="pl-skip" class="btn ctl" aria-label="Skip">⏭</button>
     </div>
-    <div id="pause-overlay" class="overlay" hidden>
-      <div class="overlay-box">
-        <h2>Paused</h2>
-        <b id="stop-title"></b><ul id="stop-list"></ul><p id="stop-action"></p>
-        <button id="ov-resume" class="btn primary big">Resume</button>
-        <button id="ov-end" class="btn danger">End workout</button>
-      </div>
-    </div>
+    <button id="pl-wrong" class="btn small danger wrong">Something feels wrong</button>
   </section>
 
   <!-- Finish -->
@@ -134,16 +215,37 @@
   </section>
 </main>
 
+<!-- Pause and stop list, shared by both players -->
+<div id="pause-overlay" class="overlay" hidden>
+  <div class="overlay-box">
+    <h2 id="pause-title">Paused</h2>
+    <b id="stop-title"></b><ul id="stop-list"></ul><p id="stop-action"></p>
+    <button id="ov-resume" class="btn primary big">Resume</button>
+    <button id="ov-end" class="btn danger">End workout</button>
+  </div>
+</div>
+
+<!-- How-to, swap and stop-list sheet -->
+<div id="sheet" class="overlay sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <div class="overlay-box">
+    <div class="sheet-top"><h2 id="sheet-title"></h2><button id="sheet-close" class="btn small">Close</button></div>
+    <div id="sheet-body"></div>
+  </div>
+</div>
+
 <nav class="tabs" id="tabs">
-  <button data-tab="workout">🏋️<span>Workout</span></button>
+  <button data-tab="home">🏋️<span>Workout</span></button>
   <button data-tab="progress">📈<span>Progress</span></button>
   <button data-tab="ask">💬<span>Ask</span></button>
 </nav>
 
 <!-- Bump ?v= here and VERSION in sw.js together, so phones never mix old and new files. -->
-<script src="data/workouts.js?v=4"></script>
-<script src="data/library-v0.3.js?v=4"></script>
-<script src="data/chat.js?v=4"></script>
-<script src="js/app.js?v=4"></script>
+<script src="data/workouts.js?v=5"></script>
+<script src="data/library-v0.3.js?v=5"></script>
+<script src="data/library-v0.4.js?v=5"></script>
+<script src="data/chat.js?v=5"></script>
+<script src="js/howto.js?v=5"></script>
+<script src="js/custom.js?v=5"></script>
+<script src="js/app.js?v=5"></script>
 </body>
 </html>

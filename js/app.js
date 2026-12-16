@@ -13,7 +13,7 @@
 
   /* ---------- storage (wrapped: storage can throw or be empty) ---------- */
   var state = load();
-  function defaults() { return { screened: false, screenAnswers: {}, screenedAt: null, step: PROG.start_step, pick: null, lastStepUp: null, layoffFor: null, soreFor: null, notice: "", lastMin: 30, history: [] }; }
+  function defaults() { return { screened: false, screenAnswers: {}, screenedAt: null, step: PROG.start_step, pick: null, lastStepUp: null, layoffFor: null, soreFor: null, notice: "", lastMin: 30, history: [], saved: [], draft: null, session: null, noFloor: false, restReminder: true }; }
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(STORE_KEY));
@@ -24,7 +24,7 @@
     } catch (e) {}
     return defaults();
   }
-  function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} }
+  function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); return true; } catch (e) { return false; } }
 
   /* ---------- helpers ---------- */
   function $(id) { return document.getElementById(id); }
@@ -52,6 +52,8 @@
     if (state.pick && rank(state.pick) >= rank(stepInfo(state.step).level)) state.pick = null;
   }
   function stepText(n) { var s = stepInfo(n); return LEVEL_NAMES[s.level] + " moves, " + s.work_s + "s work / " + s.rest_s + "s rest"; }
+  /* Steps only follow guided workouts. Custom ones count as activity (layoff, totals) but never move the step. */
+  function guidedHistory() { return state.history.filter(function (e) { return e.kind !== "custom"; }); }
   function when(e) { return new Date(e.date).getTime(); }
   /* Work/rest for one move: strength blocks follow the step, everything else stays as written. */
   function times(b, st) { return b.kind === PROG.step_timing_applies_to ? stepInfo(activeStep()) : st; }
@@ -66,7 +68,7 @@
   }
   /* Called after a finished workout rated Easy (history[0] is that workout). Returns the message to show. */
   function tryStepUp() {
-    var h = state.history, e = h[0], prev = h[1], now = Date.now();
+    var h = guidedHistory(), e = h[0], prev = h[1], now = Date.now();
     if (state.step >= maxStep()) return maxLevel() === "harder" ? "You're on the top step. More workouts are coming."
       : "Nice. We'll stay at this step. Ask your doctor before you push harder.";
     if (e.step < state.step) return "Nice. You used an easier version, so your step stays the same. Try " + LEVEL_NAMES[stepInfo(state.step).level] + " next time if you feel ready.";
@@ -80,7 +82,7 @@
   /* True if, in the last 7 days, the user finished a longer workout than they ever had before. */
   function firstLongerThisWeek() {
     var longest = 0, hit = false;
-    state.history.slice().reverse().forEach(function (e) {
+    guidedHistory().reverse().forEach(function (e) {
       if (!e.completed) return;
       if (longest && e.planned > longest && Date.now() - when(e) < 7 * DAY) hit = true;
       longest = Math.max(longest, e.planned);
@@ -127,17 +129,19 @@
   function totalSeconds(w) { return buildTimeline(w).reduce(function (a, s) { return a + s.seconds; }, 0); }
 
   /* ---------- views ---------- */
-  var current = null;
+  var current = null, TAB_OF = { workout: "home", mine: "home", builder: "home", library: "home" };
   function show(name) {
-    ["safety", "workout", "player", "done", "progress", "ask"].forEach(function (v) { $("view-" + v).hidden = v !== name; });
-    document.body.classList.toggle("in-player", name === "player");
+    ["safety", "home", "workout", "mine", "builder", "library", "player", "custom", "done", "progress", "ask"].forEach(function (v) { $("view-" + v).hidden = v !== name; });
+    document.body.classList.toggle("in-player", name === "player" || name === "custom");
     document.body.classList.toggle("in-safety", name === "safety");
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
-      if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+      if (b.dataset.tab === (TAB_OF[name] || name)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
     current = name;
     if (name === "progress") renderProgress();
+    if (name === "home") { checkLayoff(); renderHome(); }
     if (name === "workout") { checkLayoff(); renderPicker(); }
+    if (custom.views[name]) custom.views[name]();
     window.scrollTo(0, 0);
   }
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
@@ -184,11 +188,27 @@
       btn.onclick = function () {
         state.screened = true; state.screenedAt = new Date().toISOString(); state.screenVersion = CHAT.screening_version; state.screenAnswers = answers;
         state.screenResult = o.confirm && cleared ? o.after_confirm : key;
-        setStep(state.step); save(); show("workout");
+        setStep(state.step); save(); show("home");
       };
     }
     ol.innerHTML = ""; adv.hidden = true; btn.disabled = true; CHAT.screening.forEach(add);
   }
+
+  /* ---------- start screen: guided or Build your own ---------- */
+  function renderCheck(node) {
+    node.className = screenedOk() ? "hint" : "warn";
+    node.textContent = screenedOk() ? CHAT.today_check : outcome().text || "Please finish the health check first.";
+  }
+  function renderHome() {
+    $("home-notice").hidden = !state.notice; $("home-notice").textContent = state.notice;
+    renderCheck($("home-check")); // a "don't start" message goes above the options, the everyday tip below them
+    var ch = document.querySelector(".choices"); ch.parentNode.insertBefore($("home-check"), screenedOk() ? ch.nextSibling : $("home-notice"));
+    custom.renderHome();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-guided]"), function (b) {
+    b.addEventListener("click", function () { selMin = Number(b.dataset.guided); state.lastMin = selMin; save(); show("workout"); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-go]"), function (b) { b.addEventListener("click", function () { show(b.dataset.go); }); });
 
   /* ---------- picker ---------- */
   var selMin = [30, 45, 60].indexOf(state.lastMin) >= 0 ? state.lastMin : 30;
@@ -204,7 +224,7 @@
     renderSore(false);
     var w = workoutFor(selMin), box = $("summary");
     box.innerHTML = "";
-    $("today-check").className = screenedOk() ? "hint" : "warn"; $("today-check").textContent = screenedOk() ? CHAT.today_check : outcome().text || "Please finish the health check first.";
+    renderCheck($("today-check"));
     if (!w) { box.textContent = "No workout yet for this length."; $("start").disabled = true; return; }
     $("start").disabled = !screenedOk();
     box.appendChild(el("h3", null, w.title));
@@ -245,9 +265,11 @@
       state.pick = b.dataset.level === stepInfo(state.step).level ? null : b.dataset.level; save(); renderPicker();
     });
   });
-  $("recheck").addEventListener("click", function () {
-    state.screened = false; save(); // the old answers stop counting as soon as a retake starts
-    renderSafety(); show("safety");
+  Array.prototype.forEach.call(document.querySelectorAll("[data-recheck]"), function (b) {
+    b.addEventListener("click", function () {
+      state.screened = false; save(); // the old answers stop counting as soon as a retake starts
+      renderSafety(); show("safety");
+    });
   });
   $("start").addEventListener("click", function () { startWorkout(workoutFor(selMin)); });
 
@@ -271,7 +293,7 @@
       else if (!on && wakeLock) { wakeLock.release(); wakeLock = null; }
     } catch (e) {}
   }
-  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && P && !P.paused) keepAwake(true); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && ((current === "player" && P && !P.paused) || (current === "custom" && custom.running()))) keepAwake(true); });
 
   /* ---------- player ---------- */
   var P = null; // player state
@@ -317,7 +339,8 @@
     var fb = focusBase(), fid = fb ? resolve(fb, P.swaps) : null;
     $("pl-easier").disabled = !(fid && EX[fid].easier);
     $("pl-harder").disabled = !(fid && canHarder(fb, fid));
-    $("pl-swap").style.visibility = fid && (EX[fid].easier || EX[fid].harder) ? "visible" : "hidden";
+    $("pl-swap").style.visibility = fid ? "visible" : "hidden";
+    if (fid) $("pl-howto").textContent = howTo.label(fid);
     // next-up preview: the next work segment after this one
     var nx = P.segs[P.i + 1], nxt = $("pl-next"); nxt.innerHTML = "";
     if (!nx) nxt.textContent = "Last one. Finish strong!";
@@ -361,19 +384,30 @@
     }
     updateTime();
   }
-  function setPaused(on) {
+  /* One pause overlay (with the stop list) for both players. h = { title, resume, end } */
+  var overlay = null;
+  function openOverlay(h) { overlay = h; $("pause-title").textContent = h.title || "Paused"; $("pause-overlay").hidden = false; $("pause-overlay").querySelector(".overlay-box").scrollTop = 0; }
+  function closeOverlay() { overlay = null; $("pause-overlay").hidden = true; }
+  function setPaused(on, quiet) { // quiet: pause without the overlay (while a how-to is open)
     if (!P) return;
     if (on) { if (!P.paused) syncClock(); P.paused = true; }
     else { P.paused = false; P.endsAt = performance.now() + P.remaining * 1000 / SPEED; }
-    $("pause-overlay").hidden = !on;
+    if (on && !quiet) openOverlay({ title: quiet === false ? "Stop and check" : "Paused", resume: function () { setPaused(false); }, end: function () { setPaused(false); finish(false); } });
+    if (!on) closeOverlay();
     $("pl-pause").textContent = on ? "▶" : "⏸";
     keepAwake(!on);
   }
   $("stop-title").textContent = CHAT.stop_if.title; $("stop-action").textContent = CHAT.stop_if.action;
   CHAT.stop_if.items.forEach(function (s) { $("stop-list").appendChild(el("li", null, s)); });
   $("pl-pause").addEventListener("click", function () { setPaused(!P.paused); });
-  $("ov-resume").addEventListener("click", function () { setPaused(false); });
-  $("ov-end").addEventListener("click", function () { setPaused(false); finish(false); });
+  $("ov-resume").addEventListener("click", function () { if (overlay) overlay.resume(); });
+  $("ov-end").addEventListener("click", function () { if (overlay) overlay.end(); });
+  $("pl-wrong").addEventListener("click", function () { setPaused(true, false); });
+  $("pl-howto").addEventListener("click", function () {
+    var fb = focusBase(); if (!fb) return;
+    var was = P.paused; if (!was) setPaused(true, true);
+    howTo.open(resolve(fb, P.swaps), function () { if (!was && P) setPaused(false); });
+  });
   $("pl-skip").addEventListener("click", function () {
     if (P.i + 1 >= P.segs.length) return finish(true);
     goTo(P.i + 1); if (P.paused) P.remaining = P.segs[P.i].seconds;
@@ -400,9 +434,11 @@
     var entry = { date: new Date().toISOString(), workout_id: P.w.id, title: P.w.title, minutes: Math.round(doneSec / 60),
       planned: P.w.duration_min, completed: completed, step: activeStep(), level: level(), swaps: P.swaps, rating: null };
     if (doneSec >= 60) { state.history.unshift(entry); state.history = state.history.slice(0, 200); save(); }
-    P.entry = doneSec >= 60 ? entry : null;
-    $("done-title").textContent = reachedEnd ? "Workout complete!" : "Workout ended";
-    $("done-sub").textContent = completed ? "Nice work: " + P.w.duration_min + " minutes done." : "You did " + Math.round(doneSec / 60) + " of " + P.w.duration_min + " minutes. That still counts.";
+    showDone(doneSec >= 60 ? entry : null, reachedEnd ? "Workout complete!" : "Workout ended", completed ? "Nice work: " + P.w.duration_min + " minutes done." : "You did " + Math.round(doneSec / 60) + " of " + P.w.duration_min + " minutes. That still counts.");
+  }
+  var doneEntry = null; // the history entry the rating belongs to (null if it was too short to keep)
+  function showDone(entry, title, sub) {
+    doneEntry = entry; $("done-title").textContent = title; $("done-sub").textContent = sub;
     $("done-msg").textContent = ""; $("done-home").hidden = true;
     Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) { b.setAttribute("aria-pressed", "false"); b.disabled = false; });
     beep(1320, 400); buzz([100, 80, 100]);
@@ -411,9 +447,11 @@
   Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) {
     b.addEventListener("click", function () {
       var r = b.dataset.rate, msg;
-      if (P && P.entry) P.entry.rating = r;
-      if (r === "easy") {
-        msg = P && P.entry && P.entry.completed ? tryStepUp() : "Noted. Only finished workouts count toward moving up.";
+      if (doneEntry) doneEntry.rating = r;
+      if (doneEntry && doneEntry.kind === "custom") {
+        msg = { easy: "Noted. Next time, try a couple more reps or seconds on one or two moves.", hard: "Got it. Next time, try fewer sets or swap in an easier move.", right: "Great. Keep it the same next time." }[r];
+      } else if (r === "easy") {
+        msg = doneEntry && doneEntry.completed ? tryStepUp() : "Noted. Only finished workouts count toward moving up.";
       } else if (r === "hard") {
         var from = activeStep(); setStep(from - PROG.down_after_hard);
         msg = from > 1 ? "Got it. Next time is step " + state.step + ": " + stepText(state.step) + "." : "You're on the easiest step. Pause whenever you need to; that's fine.";
@@ -423,7 +461,7 @@
       $("done-msg").textContent = msg; $("done-home").hidden = false;
     });
   });
-  $("done-home").addEventListener("click", function () { P = null; show("progress"); });
+  $("done-home").addEventListener("click", function () { P = null; doneEntry = null; show("progress"); });
 
   /* ---------- progress ---------- */
   function renderProgress() {
@@ -439,6 +477,7 @@
     var ul = $("history"); ul.innerHTML = "";
     if (!h.length) { ul.appendChild(el("li", null, "No workouts yet. Your history will show up here.")); return; }
     h.slice(0, 50).forEach(function (e) {
+      if (e.kind === "custom") { ul.appendChild(custom.historyItem(e)); return; }
       var li = el("li"), left = el("div");
       left.appendChild(el("div", null, e.title));
       left.appendChild(el("small", null, new Date(e.date).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) + " · " + (e.step ? "Step " + e.step : LEVEL_NAMES[e.level]) + (e.rating ? " · rated " + ({ easy: "Easy", right: "Just right", hard: "Too hard" })[e.rating] : "")));
@@ -466,7 +505,7 @@
       if (n.indexOf(k) >= 0 || nPlain.indexOf(k) >= 0) {
         var ex = EX[exIndex[i].id], t = ex.name + ":\n• " + ex.cues.join("\n• ");
         if (ex.easier) t += "\nEasier: " + EX[ex.easier].name;
-        if (ex.harder) t += "\nHarder: " + EX[ex.harder].name;
+        if (ex.harder && (EX[ex.harder].level !== "harder" || maxLevel() === "harder")) t += "\nHarder: " + EX[ex.harder].name;
         return { text: t };
       }
     }
@@ -493,10 +532,18 @@
     var a = answer(q); addMsg(a.text, "bot", a.safety, a.source); // synchronous: replies stay in order
   });
 
+  /* ---------- how-to viewer and custom workouts ---------- */
+  var app = { DATA: DATA, EX: EX, CHAT: CHAT, SPEED: SPEED, state: state, save: save, $: $, el: el, fmt: fmt, show: show, beep: beep, buzz: buzz, keepAwake: keepAwake,
+    screenedOk: screenedOk, askHealthCheck: function () { renderSafety(); show("safety"); }, resolve: resolve, step: function () { return activeStep(); }, level: level,
+    moderateOnly: function () { return maxLevel() !== "harder"; }, harderUnlocked: function () { return maxLevel() === "harder" && stepInfo(state.step).level === "harder"; }, harderStep: stepOf("harder"),
+    openOverlay: openOverlay, closeOverlay: closeOverlay, showDone: showDone, LEVEL_NAMES: LEVEL_NAMES };
+  var howTo = app.howTo = window.SF_HOWTO(app);
+  var custom = window.SF_CUSTOM(app);
+
   /* ---------- start ---------- */
   renderSafety();
   checkLayoff();
-  show(screenCurrent() ? "workout" : "safety");
+  show(screenCurrent() ? "home" : "safety");
 
   try {
     if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
@@ -505,5 +552,5 @@
   } catch (e) {}
 
   // test hooks
-  window.SF = { buildTimeline: buildTimeline, totalSeconds: totalSeconds, answer: answer, state: function () { return state; }, player: function () { return P; } };
+  window.SF = { buildTimeline: buildTimeline, totalSeconds: totalSeconds, answer: answer, state: function () { return state; }, player: function () { return P; }, custom: custom };
 })();
