@@ -6,11 +6,11 @@
 <meta name="theme-color" content="#111418">
 <meta name="description" content="Simple 30, 45 and 60-minute follow-along workouts, or build your own.">
 <title>Simply Fitness</title>
-<meta name="claude:search" content="A mobile follow-along workout app with 30, 45 and 60-minute bodyweight workouts. Pick a length, then follow a big countdown timer with the current exercise, coaching cues, next-up preview and easier or harder swaps. Tracks workout history and has a simple question-and-answer chat. Similar to an interval timer or home workout app.">
+<meta name="claude:search" content="A mobile follow-along workout app with 30, 45 and 60-minute workouts for home or the gym. Pick a length, then follow a big countdown timer with the current exercise, coaching cues, next-up preview and easier or harder swaps. Tracks workout history and has a simple question-and-answer chat. Similar to an interval timer or home workout app.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css?v=6">
+<link rel="stylesheet" href="css/style.css?v=7">
 </head>
 <body>
 <header class="top">
@@ -28,6 +28,47 @@
     <button id="safety-continue" class="btn primary" disabled>Continue</button>
   </section>
 
+  <!-- Setup: equipment question, asked once after the health check -->
+  <section id="view-setup" class="view" hidden>
+    <h2>One quick question</h2>
+    <p class="q-big">Do you have access to gym equipment?</p>
+    <div class="setup-ans">
+      <button id="su-gym" class="btn big" aria-pressed="false">Yes, I can use a gym</button>
+      <button id="su-bw" class="btn big" aria-pressed="false">No, bodyweight only</button>
+    </div>
+    <div id="su-gymbox" hidden>
+      <div data-equip></div>
+      <button id="su-done" class="btn primary big">Continue</button>
+    </div>
+    <p class="hint">You can change this any time in Settings.</p>
+  </section>
+
+  <!-- Settings -->
+  <section id="view-settings" class="view" hidden>
+    <h2>Settings</h2>
+    <div class="card">
+      <h3>Where you train</h3>
+      <p class="hint">Do you have access to gym equipment?</p>
+      <div class="seg wide" id="set-track">
+        <button data-track="gym">Yes, I can use a gym</button>
+        <button data-track="bw">No, bodyweight only</button>
+      </div>
+      <div id="set-gymbox"><div data-equip></div></div>
+    </div>
+    <div class="card">
+      <h3>Health check</h3>
+      <p id="set-check" class="hint"></p>
+      <button class="btn small" data-recheck>Retake health check</button>
+    </div>
+  </section>
+
+  <!-- 4-week plan -->
+  <section id="view-plan" class="view" hidden>
+    <button class="btn small back" data-go="home">‹ Back</button>
+    <h2>4-week beginner plan</h2>
+    <div id="plan-body"></div>
+  </section>
+
   <!-- Start screen -->
   <section id="view-home" class="view" hidden>
     <h2>Choose your workout</h2>
@@ -41,6 +82,7 @@
           <button class="btn primary" data-guided="30">30 min</button>
           <button class="btn primary" data-guided="45">45 min</button>
           <button class="btn primary" data-guided="60">60 min</button>
+          <button id="home-plan" class="btn" data-go="plan">4-week plan</button>
         </div>
       </div>
       <div class="choice">
@@ -106,6 +148,7 @@
     <h2>Build your own</h2>
     <label class="field">Name<input id="b-name" type="text" maxlength="40" autocomplete="off" placeholder="My workout"></label>
     <div id="b-total" class="card total" aria-live="polite"></div>
+    <div id="b-goal" class="card goal"></div>
     <div id="b-nudges"></div>
     <label class="check"><input id="b-warm" type="checkbox"><span>Warm-up <small>5 min</small></span></label>
     <ol id="b-items" class="b-items"></ol>
@@ -140,6 +183,7 @@
     <ul id="c-cues" class="cues"></ul>
     <div class="swap"><button id="c-swap" class="btn small">Swap</button><button id="c-howto" class="btn small"></button></div>
     <button id="c-main" class="btn primary big"></button>
+    <div id="c-log" class="c-log"></div>
     <div id="c-more" class="c-more"></div>
     <label id="c-remind-row" class="check"><input id="c-remind" type="checkbox"><span>Remind me at the suggested rest</span></label>
     <div class="next" id="c-next"></div>
@@ -176,6 +220,7 @@
   <section id="view-done" class="view" hidden>
     <h2 id="done-title">Workout complete!</h2>
     <p id="done-sub"></p>
+    <p id="done-stop" class="warn" role="alert" hidden></p>
     <p>How did that feel?</p>
     <div class="rate">
       <button class="btn" data-rate="easy">Easy</button>
@@ -183,6 +228,7 @@
       <button class="btn" data-rate="hard">Too hard</button>
     </div>
     <p id="done-msg" class="hint"></p>
+    <div id="done-next"></div>
     <button id="done-home" class="btn primary" hidden>Done</button>
   </section>
 
@@ -237,15 +283,21 @@
   <button data-tab="home">🏋️<span>Workout</span></button>
   <button data-tab="progress">📈<span>Progress</span></button>
   <button data-tab="ask">💬<span>Ask</span></button>
+  <button data-tab="settings">⚙️<span>Settings</span></button>
 </nav>
 
 <!-- Bump ?v= here and VERSION in sw.js together, so phones never mix old and new files. -->
-<script src="data/workouts.js?v=6"></script>
-<script src="data/library-v0.3.js?v=6"></script>
-<script src="data/library-v0.4.js?v=6"></script>
-<script src="data/chat.js?v=6"></script>
-<script src="js/howto.js?v=6"></script>
-<script src="js/custom.js?v=6"></script>
-<script src="js/app.js?v=6"></script>
+<script src="data/workouts.js?v=7"></script>
+<script src="data/library-v0.3.js?v=7"></script>
+<script src="data/library-v0.4.js?v=7"></script>
+<script src="data/library-gym-v0.1.js?v=7"></script>
+<script src="data/plan-v0.2.js?v=7"></script>
+<script src="data/goals-placeholder.js?v=7"></script>
+<script src="data/chat.js?v=7"></script>
+<script src="data/chat-v1.1.js?v=7"></script>
+<script src="js/howto.js?v=7"></script>
+<script src="js/setup.js?v=7"></script>
+<script src="js/custom.js?v=7"></script>
+<script src="js/app.js?v=7"></script>
 </body>
 </html>

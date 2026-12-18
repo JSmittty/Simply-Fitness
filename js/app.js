@@ -13,7 +13,7 @@
 
   /* ---------- storage (wrapped: storage can throw or be empty) ---------- */
   var state = load();
-  function defaults() { return { screened: false, screenAnswers: {}, screenedAt: null, step: PROG.start_step, pick: null, lastStepUp: null, layoffFor: null, soreFor: null, notice: "", lastMin: 30, history: [], saved: [], draft: null, session: null, noFloor: false, restReminder: true }; }
+  function defaults() { return { screened: false, screenAnswers: {}, screenedAt: null, step: PROG.start_step, pick: null, lastStepUp: null, layoffFor: null, soreFor: null, notice: "", lastMin: 30, history: [], saved: [], draft: null, session: null, noFloor: false, restReminder: true, equip: null, units: "kg", planStartedAt: null }; }
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(STORE_KEY));
@@ -30,7 +30,12 @@
   function $(id) { return document.getElementById(id); }
   function fmt(sec) { sec = Math.max(0, Math.ceil(sec)); var m = Math.floor(sec / 60), s = sec % 60; return m + ":" + (s < 10 ? "0" : "") + s; }
   function el(tag, attrs, text) { var e = document.createElement(tag); if (attrs) for (var k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
-  function workoutFor(min) { return DATA.workouts.filter(function (w) { return w.duration_min === min; })[0]; }
+  /* Gym users get the Programmer's gym versions (track: "gym") once they exist; until then the bodyweight ones. */
+  function gymVersion(min) { return DATA.workouts.filter(function (w) { return w.duration_min === min && w.track === "gym"; })[0]; }
+  function workoutFor(min) {
+    var g = setup.gym() && gymVersion(min);
+    return g || DATA.workouts.filter(function (w) { return w.duration_min === min && w.track !== "gym"; })[0];
+  }
   function blockLabel(b, idx, w) {
     if (b.type === "warmup") return "Warm-up";
     if (b.type === "cooldown") return "Cool-down";
@@ -71,6 +76,7 @@
     var h = guidedHistory(), e = h[0], prev = h[1], now = Date.now();
     if (state.step >= maxStep()) return maxLevel() === "harder" ? "You're on the top step. More workouts are coming."
       : "Nice. We'll stay at this step. Ask your doctor before you push harder.";
+    if (planNow() && !planNow().finished && state.step >= PLAN.hold_step_at) return PLAN.text.hold; // 4-week plan: hold at step 4 until it's finished
     if (e.step < state.step) return "Nice. You used an easier version, so your step stays the same. Try " + LEVEL_NAMES[stepInfo(state.step).level] + " next time if you feel ready.";
     var counts = function (x) { return x && x.completed && x.rating === "easy" && x.step === state.step; };
     if (!counts(prev) || when(e) - when(prev) > PROG.easy_sessions_within_days * DAY) return "Noted. One more finished workout rated \"Easy\" within a week and we'll move you up.";
@@ -129,11 +135,11 @@
   function totalSeconds(w) { return buildTimeline(w).reduce(function (a, s) { return a + s.seconds; }, 0); }
 
   /* ---------- views ---------- */
-  var current = null, TAB_OF = { workout: "home", mine: "home", builder: "home", library: "home" };
+  var current = null, TAB_OF = { workout: "home", mine: "home", builder: "home", library: "home", plan: "home", setup: "settings" };
   function show(name) {
-    ["safety", "home", "workout", "mine", "builder", "library", "player", "custom", "done", "progress", "ask"].forEach(function (v) { $("view-" + v).hidden = v !== name; });
+    ["safety", "setup", "settings", "plan", "home", "workout", "mine", "builder", "library", "player", "custom", "done", "progress", "ask"].forEach(function (v) { $("view-" + v).hidden = v !== name; });
     document.body.classList.toggle("in-player", name === "player" || name === "custom");
-    document.body.classList.toggle("in-safety", name === "safety");
+    document.body.classList.toggle("in-safety", name === "safety" || name === "setup");
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
       if (b.dataset.tab === (TAB_OF[name] || name)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
@@ -141,7 +147,9 @@
     if (name === "progress") renderProgress();
     if (name === "home") { checkLayoff(); renderHome(); }
     if (name === "workout") { checkLayoff(); renderPicker(); }
+    if (name === "plan") renderPlan();
     if (custom.views[name]) custom.views[name]();
+    if (setup.views[name]) setup.views[name]();
     window.scrollTo(0, 0);
   }
   Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
@@ -188,7 +196,7 @@
       btn.onclick = function () {
         state.screened = true; state.screenedAt = new Date().toISOString(); state.screenVersion = CHAT.screening_version; state.screenAnswers = answers;
         state.screenResult = o.confirm && cleared ? o.after_confirm : key;
-        setStep(state.step); save(); show("home");
+        setStep(state.step); save(); show(setup.needsSetup() ? "setup" : "home");
       };
     }
     ol.innerHTML = ""; adv.hidden = true; btn.disabled = true; CHAT.screening.forEach(add);
@@ -204,6 +212,48 @@
     renderCheck($("home-check")); // a "don't start" message goes above the options, the everyday tip below them
     var ch = document.querySelector(".choices"); ch.parentNode.insertBefore($("home-check"), screenedOk() ? ch.nextSibling : $("home-notice"));
     custom.renderHome();
+    var pn = planNow();
+    $("home-plan").textContent = !pn ? "4-week plan" : pn.finished ? "Plan finished ✓" : "Plan: week " + pn.week;
+  }
+
+  /* ---------- 4-week plan (Workout Programmer, plan v0.2) ---------- */
+  var PLAN = DATA.plan;
+  function planNow() { return state.planStartedAt ? PLAN.next(state.history, state.planStartedAt, state.lastStepUp, Date.now(), state.soreFor) : null; }
+  function renderPlan() {
+    var box = $("plan-body"), n = planNow(); box.innerHTML = "";
+    box.appendChild(el("p", { class: "hint" }, PLAN.intro));
+    if (n && !n.finished) {
+      var c = el("div", { class: "card" }), wk = PLAN.weeks[n.week - 1];
+      c.appendChild(el("h3", null, "Week " + n.week + ": " + wk.title));
+      c.appendChild(el("p", null, wk.tip));
+      c.appendChild(el("p", null, "Next: workout " + n.session + ", " + n.minutes + " minutes" + (n.optional ? " (optional)" : "") + "."));
+      if (n.reason && PLAN.text[n.reason]) c.appendChild(el("p", { class: "notice" }, PLAN.text[n.reason]));
+      if (n.ready_on > Date.now()) c.appendChild(el("p", { class: "hint" }, PLAN.text.rest + " Your next plan day is " + new Date(n.ready_on).toLocaleDateString(undefined, { weekday: "long" }) + "."));
+      var go = el("button", { type: "button", class: "btn primary big" }, "Open the " + n.minutes + "-minute workout");
+      go.addEventListener("click", function () { selMin = n.minutes; state.lastMin = selMin; save(); show("workout"); });
+      c.appendChild(go); box.appendChild(c);
+    } else if (n && n.finished) box.appendChild(el("p", { class: "notice" }, PLAN.text.finished));
+    var ol = el("ol", { class: "plan-weeks" });
+    PLAN.weeks.forEach(function (w, i) {
+      var li = el("li"), done = n ? n.done[i] : 0;
+      li.appendChild(el("b", null, w.title));
+      var row = el("div", { class: "plan-row" });
+      w.sessions.forEach(function (s, j) { row.appendChild(el("span", { class: "plan-s" + (j < done ? " on" : "") + (s.optional ? " opt" : "") }, (j < done ? "✓ " : "") + s.minutes + " min" + (s.optional ? " (optional)" : ""))); });
+      li.appendChild(row); ol.appendChild(li);
+    });
+    box.appendChild(ol);
+    if (!n) {
+      var st = el("button", { type: "button", class: "btn primary big" }, "Start the plan");
+      st.disabled = !screenedOk();
+      st.addEventListener("click", function () { state.planStartedAt = new Date().toISOString(); save(); renderPlan(); window.scrollTo(0, 0); });
+      box.appendChild(st);
+      if (!screenedOk()) box.appendChild(el("p", { class: "warn" }, "Please finish the health check first."));
+    } else {
+      var lv = el("button", { type: "button", class: "btn small" }, n.finished ? "Close the plan" : "Leave the plan");
+      lv.addEventListener("click", function () { if (n.finished || window.confirm("Leave the plan? Your step and history stay.")) { state.planStartedAt = null; save(); renderPlan(); } });
+      box.appendChild(lv);
+      box.appendChild(el("p", { class: "hint" }, "Any finished guided workout counts, whatever its length. Custom workouts don't tick a plan day."));
+    }
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-guided]"), function (b) {
     b.addEventListener("click", function () { selMin = Number(b.dataset.guided); state.lastMin = selMin; save(); show("workout"); });
@@ -220,7 +270,9 @@
       b.setAttribute("aria-pressed", b.dataset.level === level() ? "true" : "false");
       b.disabled = rank(b.dataset.level) > rank(stepInfo(state.step).level);
     });
-    $("notice").hidden = !state.notice; $("notice").textContent = state.notice;
+    var gymNote = setup.gym() && !gymVersion(selMin) ? "Gym versions of the guided workouts are on the way. Until then, this is the bodyweight workout." : "";
+    var nt = [state.notice, gymNote].filter(Boolean).join(" ");
+    $("notice").hidden = !nt; $("notice").textContent = nt;
     renderSore(false);
     var w = workoutFor(selMin), box = $("summary");
     box.innerHTML = "";
@@ -386,13 +438,16 @@
   }
   /* One pause overlay (with the stop list) for both players. h = { title, resume, end } */
   var overlay = null;
-  function openOverlay(h) { overlay = h; $("pause-title").textContent = h.title || "Paused"; $("pause-overlay").hidden = false; $("pause-overlay").querySelector(".overlay-box").scrollTop = 0; }
+  function openOverlay(h) { overlay = h; $("pause-title").textContent = h.title || "Paused";
+    $("ov-resume").textContent = h.wrong ? "I feel fine, resume" : "Resume"; $("ov-resume").className = h.wrong ? "btn" : "btn primary big"; $("ov-end").className = h.wrong ? "btn danger big" : "btn danger";
+    $("ov-resume").parentNode.insertBefore(h.wrong ? $("ov-end") : $("ov-resume"), h.wrong ? $("ov-resume") : $("ov-end"));
+    $("pause-overlay").hidden = false; $("pause-overlay").querySelector(".overlay-box").scrollTop = 0; }
   function closeOverlay() { overlay = null; $("pause-overlay").hidden = true; }
   function setPaused(on, quiet) { // quiet: pause without the overlay (while a how-to is open)
     if (!P) return;
     if (on) { if (!P.paused) syncClock(); P.paused = true; }
     else { P.paused = false; P.endsAt = performance.now() + P.remaining * 1000 / SPEED; }
-    if (on && !quiet) openOverlay({ title: quiet === false ? "Stop and check" : "Paused", resume: function () { setPaused(false); }, end: function () { setPaused(false); finish(false); } });
+    if (on && !quiet) openOverlay({ title: quiet === false ? "Stop and check" : "Paused", resume: function () { setPaused(false); }, end: function () { setPaused(false); finish(false); }, wrong: quiet === false });
     if (!on) closeOverlay();
     $("pl-pause").textContent = on ? "▶" : "⏸";
     keepAwake(!on);
@@ -401,7 +456,7 @@
   CHAT.stop_if.items.forEach(function (s) { $("stop-list").appendChild(el("li", null, s)); });
   $("pl-pause").addEventListener("click", function () { setPaused(!P.paused); });
   $("ov-resume").addEventListener("click", function () { if (overlay) overlay.resume(); });
-  $("ov-end").addEventListener("click", function () { if (overlay) overlay.end(); });
+  $("ov-end").addEventListener("click", function () { if (!overlay) return; var wrong = overlay.wrong; overlay.end(); if (wrong) { $("done-stop").textContent = state.notice = CHAT.after_stop; $("done-stop").hidden = false; save(); } });
   $("pl-wrong").addEventListener("click", function () { setPaused(true, false); });
   $("pl-howto").addEventListener("click", function () {
     var fb = focusBase(); if (!fb) return;
@@ -439,7 +494,7 @@
   var doneEntry = null; // the history entry the rating belongs to (null if it was too short to keep)
   function showDone(entry, title, sub) {
     doneEntry = entry; $("done-title").textContent = title; $("done-sub").textContent = sub;
-    $("done-msg").textContent = ""; $("done-home").hidden = true;
+    $("done-msg").textContent = ""; $("done-home").hidden = true; $("done-stop").hidden = true; $("done-next").innerHTML = "";
     Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) { b.setAttribute("aria-pressed", "false"); b.disabled = false; });
     beep(1320, 400); buzz([100, 80, 100]);
     show("done");
@@ -449,7 +504,8 @@
       var r = b.dataset.rate, msg;
       if (doneEntry) doneEntry.rating = r;
       if (doneEntry && doneEntry.kind === "custom") {
-        msg = { easy: "Noted. Next time, try a couple more reps or seconds on one or two moves.", hard: "Got it. Next time, try fewer sets or swap in an easier move.", right: "Great. Keep it the same next time." }[r];
+        msg = { easy: "Noted. Next time, try a couple more reps, or the next weight up if it's a weighted move.", hard: "Got it. Next time, rest longer, do fewer sets, or swap in an easier move.", right: "Great. Keep it the same next time." }[r];
+        var ch = custom.afterRating(doneEntry); if (ch) msg += " " + ch;
       } else if (r === "easy") {
         msg = doneEntry && doneEntry.completed ? tryStepUp() : "Noted. Only finished workouts count toward moving up.";
       } else if (r === "hard") {
@@ -501,9 +557,11 @@
   function exercise(n) {
     var nPlain = n.replace(/s /g, " "); // squats -> squat
     for (var i = 0; i < exIndex.length; i++) {
+      var lock = EX[exIndex[i].id].level === "harder" && !app.harderUnlocked();
       var k = " " + exIndex[i].key + " ";
       if (n.indexOf(k) >= 0 || nPlain.indexOf(k) >= 0) {
         var ex = EX[exIndex[i].id], t = ex.name + ":\n• " + ex.cues.join("\n• ");
+        if (lock) t = ex.name + " is a Harder move, and it's off for you right now." + (app.moderateOnly() ? " That's based on your health check." : " It opens at step " + app.harderStep + " of the guided workouts.");
         if (ex.easier) t += "\nEasier: " + EX[ex.easier].name;
         if (ex.harder && (EX[ex.harder].level !== "harder" || maxLevel() === "harder")) t += "\nHarder: " + EX[ex.harder].name;
         return { text: t };
@@ -520,7 +578,7 @@
   addMsg("Hi! Ask me about an exercise, soreness, how often to train, or what to do if something feels wrong.", "bot");
   function chip(label, fn, cls) { var b = el("button", { type: "button", class: "btn small " + (cls || "") }, label); b.addEventListener("click", fn); $("chips").appendChild(b); }
   chip("Something feels wrong", function () { addMsg(CHAT.stop_if.title + "\n- " + CHAT.stop_if.items.join("\n- ") + "\n\n" + CHAT.stop_if.action, "bot", true); }, "danger");
-  ["how_often", "sore", "effort", "eat_before", "results"].forEach(function (id) {
+  ["how_often", "sore", "effort", "build_balanced", "rest_between"].forEach(function (id) {
     var f = CHAT.faq.filter(function (x) { return x.id === id; })[0];
     chip(f.q, function () { addMsg(f.q, "me"); addMsg(f.answer, "bot", false, f.source); });
   });
@@ -529,7 +587,9 @@
     var q = $("chat-input").value.trim(); if (!q) return;
     $("chat-input").value = "";
     addMsg(q, "me");
-    var a = answer(q); addMsg(a.text, "bot", a.safety, a.source); // synchronous: replies stay in order
+    var a = answer(q); addMsg(a.text, "bot", a.safety, a.source);
+    if (a.workout) { var go = el("button", { type: "button", class: "btn small" }, a.workout === "builder" ? "Open Build your own" : "See the " + a.workout + "-minute workout");
+      go.addEventListener("click", function () { if (a.workout === "builder") $("home-build").click(); else { selMin = a.workout; show("workout"); } }); $("chat-log").lastChild.appendChild(el("br")); $("chat-log").lastChild.appendChild(go); } // synchronous: replies stay in order
   });
 
   /* ---------- how-to viewer and custom workouts ---------- */
@@ -538,12 +598,13 @@
     moderateOnly: function () { return maxLevel() !== "harder"; }, harderUnlocked: function () { return maxLevel() === "harder" && stepInfo(state.step).level === "harder"; }, harderStep: stepOf("harder"),
     openOverlay: openOverlay, closeOverlay: closeOverlay, showDone: showDone, LEVEL_NAMES: LEVEL_NAMES };
   var howTo = app.howTo = window.SF_HOWTO(app);
+  var setup = app.setup = window.SF_SETUP(app);
   var custom = window.SF_CUSTOM(app);
 
   /* ---------- start ---------- */
   renderSafety();
   checkLayoff();
-  show(screenCurrent() ? "home" : "safety");
+  show(!screenCurrent() ? "safety" : setup.needsSetup() ? "setup" : "home");
 
   try {
     if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
@@ -552,5 +613,5 @@
   } catch (e) {}
 
   // test hooks
-  window.SF = { buildTimeline: buildTimeline, totalSeconds: totalSeconds, answer: answer, state: function () { return state; }, player: function () { return P; }, custom: custom };
+  window.SF = { workoutFor: workoutFor, planNow: planNow, buildTimeline: buildTimeline, totalSeconds: totalSeconds, answer: answer, state: function () { return state; }, player: function () { return P; }, custom: custom };
 })();
