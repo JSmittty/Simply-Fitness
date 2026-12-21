@@ -229,3 +229,15 @@ body.in-player, body.in-safety { padding-bottom: 0; }
 .history .chg { color: var(--accent-text); }
 .tabs button span { font-size: .72rem; }
 @media (max-width: 360px) { .equip { grid-template-columns: 1fr; } }
+
+/* v8: warm-up sets, privacy, and a solid safety button (coral outline next to garnet read as red on red) */
+.wu { margin-top: 10px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: .9rem; }
+.wu b { font-weight: 600; }
+.warn.small { font-size: .9rem; margin-top: 6px; }
+.privacy p { margin: 8px 0; font-size: .92rem; color: var(--muted); }
+.privacy a, #sheet-body a { color: var(--accent-text); }
+.cues .chg { color: var(--accent-text); }
+#done-next .btn { margin: 6px 0; }
+#pl-wrong, #c-wrong { background: var(--danger); color: #16090b; border-color: #fff; font-weight: 700; }
+#pl-wrong::before, #c-wrong::before { content: "\26A0\FE0E  "; }
+@media (max-width: 350px) { .stickybar { gap: 6px; } .stickybar .btn { padding: 8px 7px; font-size: .84rem; } }

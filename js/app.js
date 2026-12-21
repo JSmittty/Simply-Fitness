@@ -13,7 +13,7 @@
 
   /* ---------- storage (wrapped: storage can throw or be empty) ---------- */
   var state = load();
-  function defaults() { return { screened: false, screenAnswers: {}, screenedAt: null, step: PROG.start_step, pick: null, lastStepUp: null, layoffFor: null, soreFor: null, notice: "", lastMin: 30, history: [], saved: [], draft: null, session: null, noFloor: false, restReminder: true, equip: null, units: "kg", planStartedAt: null }; }
+  function defaults() { return { screened: false, screenAnswers: {}, screenedAt: null, step: PROG.start_step, pick: null, lastStepUp: null, layoffFor: null, soreFor: null, notice: "", lastMin: 30, history: [], saved: [], draft: null, session: null, noFloor: false, restReminder: true, equip: null, units: "kg", planStartedAt: null, videoOk: null }; }
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(STORE_KEY));
@@ -34,7 +34,24 @@
   function gymVersion(min) { return DATA.workouts.filter(function (w) { return w.duration_min === min && w.track === "gym"; })[0]; }
   function workoutFor(min) {
     var g = setup.gym() && gymVersion(min);
-    return g || DATA.workouts.filter(function (w) { return w.duration_min === min && w.track !== "gym"; })[0];
+    if (g) return withFallbacks(g);
+    return DATA.workouts.filter(function (w) { return w.duration_min === min && w.track !== "gym"; })[0];
+  }
+  /* Gym workouts: a move whose equipment is unticked becomes its bodyweight fallback (Programmer, 20 Dec). */
+  function withFallbacks(w) {
+    var c = JSON.parse(JSON.stringify(w));
+    c.blocks.forEach(function (b) { b.steps.forEach(function (s) {
+      if (!s.fallback || setup.available(s.exercise_id)) return;
+      s.exercise_id = s.fallback;
+      if (b.warmup_set) { s.exercise_id = EX[s.fallback].easier || s.fallback; s.note = "Easier version, 6-8 easy reps. Doesn't count as a set."; }
+      if (b.type === "warmup") s.note = "Easy pace";
+      if (b.kind === "strength") b.title = EX[s.fallback].name;
+    }); });
+    c.blocks.forEach(function (b, i) { // "Next: <machine>" before a move that became a home move turns into a short breather
+      var nx = c.blocks[i + 1];
+      if (b.steps[0].exercise_id === "change_station" && nx && !EX[nx.steps[0].exercise_id].gym) { b.title = "Breather"; b.steps[0].exercise_id = "walk_breathing"; b.steps[0].note = "Sip some water"; }
+    });
+    return c;
   }
   function blockLabel(b, idx, w) {
     if (b.type === "warmup") return "Warm-up";
@@ -100,6 +117,7 @@
   function resolve(base, swaps) {
     if (swaps && swaps[base]) return swaps[base];
     var ex = EX[base];
+    if (ex.gym) return base; // machines and dumbbells: same move at every step, the person picks the weight
     if (level() === "easier" && ex.easier) return ex.easier;
     if (level() === "harder" && ex.harder) return ex.harder;
     return base;
@@ -284,6 +302,7 @@
     var ul = el("ul");
     w.blocks.forEach(function (b, i) {
       var names = [], seen = {};
+      if (EX[b.steps[0].exercise_id].transition) return; // walking to the next machine: shown in the player only
       b.steps.forEach(function (s) { var id = resolve(s.exercise_id); if (!seen[id]) { seen[id] = 1; names.push(EX[id].name); } });
       var secs = b.steps.reduce(function (a, s) { return a + s.work_s + s.rest_s; }, 0) * (b.rounds || 1) + (b.rest_between_rounds_s || 0) * ((b.rounds || 1) - 1);
       var head = blockLabel(b, i, w) + (b.format === "circuit" ? " (" + b.rounds + (b.rounds === 1 ? " round, " : " rounds, ") + times(b, b.steps[0]).work_s + "s work / " + times(b, b.steps[0]).rest_s + "s rest)" : "") + " · " + fmt(secs);
@@ -291,7 +310,9 @@
       ul.appendChild(li);
     });
     box.appendChild(ul);
-    box.appendChild(el("div", { class: "hint" }, "Equipment: " + w.equipment.join(", ")));
+    if (w.load_note) box.appendChild(el("p", { class: "hint" }, w.load_note));
+    var need = w.track === "gym" ? w.equipment.filter(setup.has) : w.equipment;
+    box.appendChild(el("div", { class: "hint" }, "Equipment: " + (need.length ? need.map(setup.label).join(", ") : "none of the gym equipment, based on what you ticked in Settings")));
     $("level-hint").textContent = state.pick ? "You're using an easier version for now. Your step (" + state.step + " of " + STEPS.length + ") is saved."
       : "Step " + state.step + " of " + STEPS.length + ": " + stepText(state.step) + "." +
         (maxLevel() !== "harder" ? " Harder moves stay off based on your health check." : state.step < stepOf("harder") ? " Harder unlocks at step " + stepOf("harder") + "." : "");
@@ -365,7 +386,7 @@
     render();
   }
   function focusBase() { // exercise that Easier/Harder applies to: current work, or the next work during rest/prep
-    for (var j = P.i; j < P.segs.length; j++) if (P.segs[j].kind === "work" || (j === P.i && P.segs[j].kind === "prep")) return P.segs[j].base;
+    for (var j = P.i; j < P.segs.length; j++) if ((P.segs[j].kind === "work" && !EX[P.segs[j].base].transition) || (j === P.i && P.segs[j].kind === "prep")) return P.segs[j].base; // walking to a machine: act on the machine
     return null;
   }
   function nextWork(from) { for (var j = from; j < P.segs.length; j++) if (P.segs[j].kind === "work") return P.segs[j]; return null; }
@@ -471,7 +492,7 @@
     var elapsed = P.segs[P.i].seconds - P.remaining;
     goTo(elapsed > 3 || P.i === 0 ? P.i : P.i - 1);
   });
-  function canHarder(base, id) { return !!EX[id].harder && (stepInfo(state.step).level === "harder" || (id !== base && EX[base].easier === id)); }
+  function canHarder(base, id) { return !!EX[id].harder && setup.available(EX[id].harder) && (stepInfo(state.step).level === "harder" || (id !== base && EX[base].easier === id)); }
   function swap(dir) {
     var fb = focusBase(); if (!fb) return;
     var cur = resolve(fb, P.swaps), to = dir === "harder" && !canHarder(fb, cur) ? null : EX[cur][dir];
@@ -504,7 +525,8 @@
       var r = b.dataset.rate, msg;
       if (doneEntry) doneEntry.rating = r;
       if (doneEntry && doneEntry.kind === "custom") {
-        msg = { easy: "Noted. Next time, try a couple more reps, or the next weight up if it's a weighted move.", hard: "Got it. Next time, rest longer, do fewer sets, or swap in an easier move.", right: "Great. Keep it the same next time." }[r];
+        msg = doneEntry.auto ? { easy: "Noted. Your targets for next time are below.", hard: "Got it. Rest longer next time if you need to.", right: "Great. Your targets for next time are below." }[r]
+          : { easy: "Noted. Next time, try a couple more reps, or the next weight up if it's a weighted move.", hard: "Got it. Next time, rest longer, do fewer sets, or swap in an easier move.", right: "Great. Keep it the same next time." }[r];
         var ch = custom.afterRating(doneEntry); if (ch) msg += " " + ch;
       } else if (r === "easy") {
         msg = doneEntry && doneEntry.completed ? tryStepUp() : "Noted. Only finished workouts count toward moving up.";
@@ -544,7 +566,7 @@
   }
 
   /* ---------- chat ---------- */
-  var exIndex = Object.keys(EX).map(function (id) {
+  var exIndex = Object.keys(EX).filter(function (id) { return !EX[id].transition; }).map(function (id) {
     return { id: id, key: EX[id].name.toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim() };
   }).sort(function (a, b) { return b.key.length - a.key.length; });
   function norm(t) { return " " + t.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9' ]/g, " ").replace(/\s+/g, " ") + " "; }
@@ -596,6 +618,7 @@
   var app = { DATA: DATA, EX: EX, CHAT: CHAT, SPEED: SPEED, state: state, save: save, $: $, el: el, fmt: fmt, show: show, beep: beep, buzz: buzz, keepAwake: keepAwake,
     screenedOk: screenedOk, askHealthCheck: function () { renderSafety(); show("safety"); }, resolve: resolve, step: function () { return activeStep(); }, level: level,
     moderateOnly: function () { return maxLevel() !== "harder"; }, harderUnlocked: function () { return maxLevel() === "harder" && stepInfo(state.step).level === "harder"; }, harderStep: stepOf("harder"),
+    somethingWrong: function () { if (current === "player" && P) $("pl-wrong").click(); else if (current === "custom") $("c-wrong").click(); else howTo.stopList(); },
     openOverlay: openOverlay, closeOverlay: closeOverlay, showDone: showDone, LEVEL_NAMES: LEVEL_NAMES };
   var howTo = app.howTo = window.SF_HOWTO(app);
   var setup = app.setup = window.SF_SETUP(app);

@@ -59,6 +59,8 @@ window.SF_SETUP = function (app) {
 
   /* ---------- Settings ---------- */
   function renderSettings() {
+    app.howTo.privacyInto($("set-privacy"));
+    var ok = app.howTo.agreed(); $("set-yt").hidden = !ok;
     Array.prototype.forEach.call(document.querySelectorAll("#set-track button"), function (b) {
       b.setAttribute("aria-pressed", String(state.equip ? (b.dataset.track === "gym") === gym() : false));
     });
@@ -69,6 +71,8 @@ window.SF_SETUP = function (app) {
   Array.prototype.forEach.call(document.querySelectorAll("#set-track button"), function (b) {
     b.addEventListener("click", function () { setTrack(b.dataset.track === "gym"); renderSettings(); });
   });
+
+  $("set-yt-off").addEventListener("click", function () { state.videoOk = null; app.save(); renderSettings(); });
 
   /* ---------- weights ---------- */
   var LB = 2.20462;

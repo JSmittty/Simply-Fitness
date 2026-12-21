@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css?v=7">
+<link rel="stylesheet" href="css/style.css?v=8">
 </head>
 <body>
 <header class="top">
@@ -59,6 +59,11 @@
       <h3>Health check</h3>
       <p id="set-check" class="hint"></p>
       <button class="btn small" data-recheck>Retake health check</button>
+    </div>
+    <div class="card">
+      <h3>Privacy</h3>
+      <div id="set-privacy" class="privacy"></div>
+      <div id="set-yt" hidden><p class="hint">You've agreed to YouTube videos.</p><button id="set-yt-off" class="btn small">Turn YouTube videos off</button></div>
     </div>
   </section>
 
@@ -287,17 +292,20 @@
 </nav>
 
 <!-- Bump ?v= here and VERSION in sw.js together, so phones never mix old and new files. -->
-<script src="data/workouts.js?v=7"></script>
-<script src="data/library-v0.3.js?v=7"></script>
-<script src="data/library-v0.4.js?v=7"></script>
-<script src="data/library-gym-v0.1.js?v=7"></script>
-<script src="data/plan-v0.2.js?v=7"></script>
-<script src="data/goals-placeholder.js?v=7"></script>
-<script src="data/chat.js?v=7"></script>
-<script src="data/chat-v1.1.js?v=7"></script>
-<script src="js/howto.js?v=7"></script>
-<script src="js/setup.js?v=7"></script>
-<script src="js/custom.js?v=7"></script>
-<script src="js/app.js?v=7"></script>
+<script src="data/workouts.js?v=8"></script>
+<script src="data/library-v0.3.js?v=8"></script>
+<script src="data/library-v0.4.js?v=8"></script>
+<script src="data/library-gym-v0.1.js?v=8"></script>
+<script src="data/workouts-gym-v0.1.js?v=8"></script>
+<script src="data/plan-v0.2.js?v=8"></script>
+<script src="data/goals-v1.js?v=8"></script>
+<script src="data/goals-v1.1.js?v=8"></script>
+<script src="data/privacy-v1.js?v=8"></script>
+<script src="data/chat.js?v=8"></script>
+<script src="data/chat-v1.1.js?v=8"></script>
+<script src="js/howto.js?v=8"></script>
+<script src="js/setup.js?v=8"></script>
+<script src="js/custom.js?v=8"></script>
+<script src="js/app.js?v=8"></script>
 </body>
 </html>

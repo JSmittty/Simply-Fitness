@@ -1,5 +1,7 @@
 /* Simply Fitness: Build your own (library, builder, saved workouts) and its player with the rest stopwatch.
- * Workout: { id, name, warm, cool, items: [{ id, sets, mode: "reps"|"time", reps, time_s }] }
+ * Workout: { id, name, warm, cool, goal, auto, items: [{ id, sets, mode: "reps"|"time", reps, time_s }] }
+ * Pick for me (auto) also keeps per item: goal (last tuned for), lo (bottom of the rep range it was tuned to),
+ *   rung (0-2, place on GOALS.bodyweight_ladder), tip (what to change this time, from the last session).
  * Uses SF_DATA.builder and the per-move fields from data/library-v0.4.js. */
 window.SF_CUSTOM = function (app) {
   "use strict";
@@ -8,7 +10,7 @@ window.SF_CUSTOM = function (app) {
   var LIMIT = { sets: [1, 10, 1], reps: [1, 50, 1], time_s: [10, 300, 5] }; // min, max, step
   var LEAD_S = 5, AWAY_S = 1200, RESUME_H = 6; // get-in-position countdown; auto-pause after a 20 min gap; how long an interrupted workout can be resumed
   var group = B.groups[0][0];
-  var SU = app.setup, GOALS = app.DATA.goals, GYM = app.DATA.gym || {}, PH = GOALS.placeholder ? " (placeholder)" : "";
+  var SU = app.setup, GOALS = app.DATA.goals, GYM = app.DATA.gym || {};
 
   function btn(label, cls, fn, aria) { var b = el("button", { type: "button", class: "btn small " + (cls || "") }, label); if (aria) b.setAttribute("aria-label", aria); b.addEventListener("click", fn); return b; }
   function plural(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
@@ -20,17 +22,40 @@ window.SF_CUSTOM = function (app) {
   function visible(id) { return SU.available(id) && (EX[id].level !== "harder" || !app.moderateOnly()); } // moderate-only users never see harder moves; gym moves need the gym track and ticked equipment
   function swapsOf(id) { var x = EX[id]; return (x.alternatives || []).concat(SU.gym() ? x.gym_alternatives || [] : []).filter(visible); }
   function loaded(id) { return !!(EX[id].load && SU.gym()); } // log a weight for this move
-  /* ---------- goals: "Pick for me" / "I'll set my own" (schemes in data/goals-placeholder.js) ---------- */
-  function eligible(it) { var g = EX[it.id].muscle_groups[0]; return it.mode === "reps" && g !== "cardio" && g !== "mobility"; }
-  function scheme(w, it) { return w.goal && GOALS[w.goal] && (!it || eligible(it)) ? GOALS[w.goal] : null; }
-  function recText(G) { return G.short + ": " + G.sets + " × " + G.rep_range[0] + "–" + G.rep_range[1] + ", rest " + restText(G.rest_s) + PH; }
-  function restText(r) { return r[1] >= 120 ? r[0] / 60 + "–" + r[1] / 60 + " min" : r[0] + "–" + r[1] + "s"; }
-  function applyGoal(w) { // Pick for me: fill sets and reps from the goal's scheme, once per move (later sessions adjust reps)
-    if (!w.auto || !GOALS[w.goal]) return false;
-    var G = GOALS[w.goal], ch = false;
-    w.items.forEach(function (it) { if (eligible(it) && it.goal !== w.goal) { it.sets = G.sets; it.reps = G.start_reps; it.goal = w.goal; ch = true; } });
-    return ch;
+  /* ---------- goals: "Pick for me" / "I'll set my own" (Researcher's schemes, Programmer's data/goals-v1*.js) ---------- */
+  /* Sessions logged for this move under this goal. "Too hard" ones don't count, so nobody leaves the learning sessions on a bad day. */
+  function sessionsOf(id, goal) {
+    return state.history.filter(function (e) { return e.kind === "custom" && e.goal === goal && e.rating !== "hard" && e.sets.some(function (x) { return x.id === id; }); }).length;
   }
+  function doseOf(w, it) { // the goal's dose for this move, or null (no goal, cardio, stretches, or the person switched reps/time)
+    if (!w.goal || !GOALS[w.goal]) return null;
+    var d = GOALS.dose(it.id, w.goal, { gym: SU.gym(), sessions: sessionsOf(it.id, w.goal) });
+    return d && !!d.timed === (it.mode === "time") ? d : null;
+  }
+  function scheme(w, it) { var d = doseOf(w, it); return d && !d.timed ? d : null; } // moves counted in reps only
+  function restText(r) { return r[1] >= 120 ? r[0] / 60 + "–" + r[1] / 60 + " min" : r[0] + "–" + r[1] + "s"; }
+  function range(r) { return r[0] + "–" + r[1]; }
+  function applyGoal(w) { // Pick for me: keep sets, and the rep target's range, in line with the goal. plan() moves the target inside it.
+    if (!w.auto || !GOALS[w.goal]) return false;
+    var before = JSON.stringify(w.items);
+    w.items.forEach(function (it) {
+      var d = scheme(w, it); if (!d) return;
+      var lo = d.rep_range[0], hi = d.rep_range[1];
+      if (it.goal !== w.goal) { it.reps = d.start_reps; it.rung = 0; it.tip = null; }
+      else if (it.lo != null && it.lo !== lo) it.reps = d.start_reps; // learning sessions finished (or restarted): new range
+      it.sets = d.sets; it.reps = Math.max(lo, Math.min(hi, it.reps)); it.goal = w.goal; it.lo = lo;
+    });
+    return JSON.stringify(w.items) !== before;
+  }
+  function ladderText(it) { // how to do the reps at this rung: slow lowering, then a pause as well
+    return GOALS.bodyweight_ladder.slice(1, 1 + (it.rung || 0)).map(function (x) { return x.text; }).join(" ");
+  }
+  function warmups(w) { return w.goal ? GOALS.warmups(w.items, w.goal, { gym: SU.gym(), sessions: function (id) { return sessionsOf(id, w.goal); } }) : []; }
+  function warmupText(u, kg) { // u = one warm-up set, kg = the working weight
+    var n = u.pct && kg != null ? GOALS.warmupWeight(SU.toUnits(kg), u.pct, state.units) : null;
+    return (u.pct ? "" : EX[u.id].name + ": ") + u.text + (n ? " (" + n + " " + state.units + ")" : "") + (EX[u.id].sides ? ", each side" : "");
+  }
+  function layoffNow(id) { var l = SU.lastSessions(id, 1)[0]; return !!l && loaded(id) && Date.now() - new Date(l.date).getTime() >= GOALS.rules.layoff_days * 864e5; }
   function newItem(id, sets) {
     var d = EX[id].defaults;
     return { id: id, sets: sets || d.sets, mode: d.mode, reps: d.reps || 10, time_s: d.time_s || 30 };
@@ -43,11 +68,12 @@ window.SF_CUSTOM = function (app) {
       var id = it.id; while (id && !allowed(id)) id = EX[id].easier;
       if (id && !visible(id)) id = swapsOf(id).filter(function (a) { return allowed(a) && !EX[a].gym; })[0] || null; // gym move the user can't use now: nearest bodyweight swap
       if (!id) return;
-      var n = id === it.id ? { id: id, sets: it.sets, mode: it.mode === "time" ? "time" : "reps", reps: it.reps, time_s: it.time_s, goal: it.goal } : newItem(id, it.sets);
+      var n = id === it.id ? { id: id, sets: it.sets, mode: it.mode === "time" ? "time" : "reps", reps: it.reps, time_s: it.time_s, goal: it.goal, lo: it.lo, rung: Math.max(0, Math.min(2, Math.floor(it.rung) || 0)), tip: typeof it.tip === "string" ? it.tip : null } : newItem(id, it.sets);
       for (var k in LIMIT) n[k] = clamp(k, n[k]);
       if (id !== it.id) out.changed.push(id);
       out.items.push(n);
     });
+    applyGoal(out);
     return out;
   }
   function changedText(w) { return w.changed.length ? "Some moves are off for you right now (harder moves, or equipment you don't have), so we swapped in: " + w.changed.map(function (id) { return EX[id].name; }).join(", ") + "." : ""; }
@@ -56,7 +82,8 @@ window.SF_CUSTOM = function (app) {
   function part(type) { return app.DATA.workouts[0].blocks.filter(function (b) { return b.type === type; })[0].steps; }
   function partSec(type) { return part(type).reduce(function (a, s) { return a + s.work_s; }, 0); }
   function estimate(w) { // Researcher's formula: sets × (work + rest) + warm-up and cool-down
-    return w.items.reduce(function (a, it) { return a + it.sets * (workSec(it) + restOf(it.id)); }, 0) + (w.warm ? partSec("warmup") : 0) + (w.cool ? partSec("cooldown") : 0);
+    return w.items.reduce(function (a, it) { var d = w.auto && scheme(w, it); return a + it.sets * (workSec(it) + (d ? d.rest_s[0] : restOf(it.id))); }, 0)
+      + warmups(w).reduce(function (a, x) { return a + x.sets.reduce(function (b, u) { return b + u.reps * B.seconds_per_rep * (EX[u.id].sides ? 2 : 1) + u.rest_s; }, 0); }, 0) + (w.warm ? partSec("warmup") : 0) + (w.cool ? partSec("cooldown") : 0);
   }
   function setCount(w) { return w.items.reduce(function (a, it) { return a + it.sets; }, 0); }
   function dose(it) {
@@ -170,22 +197,23 @@ window.SF_CUSTOM = function (app) {
     box.appendChild(el("b", null, "Sets and reps"));
     var seg = el("div", { class: "seg wide" });
     GOALS.list.concat([null]).forEach(function (g) {
-      var b = el("button", { type: "button", "aria-pressed": String(d.goal === g) }, g ? GOALS[g].short : "No goal");
+      var b = el("button", { type: "button", "aria-pressed": String(d.goal === g) }, g ? GOALS[g].name : "No goal");
       b.addEventListener("click", function () { d.goal = g; if (!g) d.auto = false; else if (d.auto == null) d.auto = true; touch(); renderBuilder(); });
       seg.appendChild(b);
     });
     box.appendChild(seg);
     if (!d.goal) { box.appendChild(el("p", { class: "hint" }, "Pick a goal and the app can set your sets, reps and rest, or recommend them.")); return; }
-    var G = GOALS[d.goal], m = el("div", { class: "seg wide" });
+    var G = GOALS[d.goal], m = el("div", { class: "seg wide" }), rr = SU.gym() ? G.rep_range : G.bodyweight.rep_range;
     [[true, "Pick for me"], [false, "I'll set my own"]].forEach(function (o) {
       var b = el("button", { type: "button", "aria-pressed": String(!!d.auto === o[0]) }, o[1]);
       b.addEventListener("click", function () { d.auto = o[0]; touch(); renderBuilder(); });
       m.appendChild(b);
     });
     box.appendChild(m);
-    box.appendChild(el("p", { class: "hint" }, G.name + ": " + G.sets + " sets of " + G.rep_range[0] + "–" + G.rep_range[1] + " reps, rest " + restText(G.rest_s) + ". " + G.effort + "." +
-      (d.auto ? " After each workout, the app adjusts your reps and tells you what changed and why." : " Your numbers, with the goal's recommendation next to each move.") +
-      (GOALS.placeholder ? " These numbers are placeholders until our researcher's scheme is in." : "")));
+    box.appendChild(el("p", { class: "hint" }, G.name + ": big moves build up to " + G.sets + " sets of " + range(rr) + " reps, rest " + restText(G.rest_s) + ". " + G.effort + "."));
+    box.appendChild(el("p", { class: "hint" }, d.auto ? "Your first " + G.learning.sessions + " sessions of each move use " + G.learning.sets + " sets. After each workout, the app adjusts your reps and tells you what changed and why." : "Your numbers, with the goal's recommendation next to each move."));
+    var done = state.history.filter(function (e) { return e.kind === "custom" && e.goal === "strength"; }).length;
+    if (d.goal === "strength" && SU.gym() && done < G.learning.sessions) box.appendChild(el("p", { class: "notice" }, GOALS.text.learning_warn));
   }
   function renderBuilder(focus) {
     var d = draft(), s = safe(d), note = changedText(s);
@@ -201,7 +229,8 @@ window.SF_CUSTOM = function (app) {
     renderGoal(d);
     var nb = $("b-nudges"); nb.innerHTML = "";
     nudges(d).forEach(function (t) { nb.appendChild(el("p", { class: "nudge" }, "Tip: " + t)); });
-    var ol = $("b-items"); ol.innerHTML = "";
+    var ol = $("b-items"), wu = {}; ol.innerHTML = "";
+    warmups(d).forEach(function (x) { wu[x.i] = x.sets; });
     if (!d.items.length) ol.appendChild(el("li", { class: "empty" }, "No exercises yet. 4 to 6 is a good start: try one each for legs, glutes, chest, back and core."));
     d.items.forEach(function (it, i) {
       var x = EX[it.id], li = el("li", { class: "card" }), head = el("div", { class: "b-head" }), t = el("div");
@@ -213,15 +242,22 @@ window.SF_CUSTOM = function (app) {
       var up = btn("↑", "sq", move(-1), "Move up: " + x.name), dn = btn("↓", "sq", move(1), "Move down: " + x.name);
       up.disabled = !i; dn.disabled = i === d.items.length - 1; up.dataset.f = i + "up"; dn.dataset.f = i + "down";
       var ud = el("div", { class: "updown" }); ud.appendChild(up); ud.appendChild(dn); head.appendChild(ud); li.appendChild(head);
-      var G = scheme(d, it), row = el("div", { class: "b-dose" });
-      if (G && d.auto) row.appendChild(el("div", { class: "b-auto" }, it.sets + " × " + it.reps + " reps · rest " + restText(G.rest_s) + " · set by the app" + PH));
+      var D = doseOf(d, it), G = D && !D.timed ? D : null, row = el("div", { class: "b-dose" }), lw = loaded(it.id) ? SU.lastWeight(it.id) : null;
+      if (wu[i]) { var wb = el("div", { class: "wu" }); wb.appendChild(el("b", null, plural(wu[i].length, "warm-up set"))); wu[i].forEach(function (u) { wb.appendChild(el("div", null, warmupText(u, lw))); }); li.appendChild(wb); }
+      if (G && d.auto) {
+        row.appendChild(el("div", { class: "b-auto" }, it.sets + " × " + it.reps + " reps · rest " + restText(G.rest_s)));
+        li.appendChild(row);
+        var n = sessionsOf(it.id, d.goal);
+        row = el("div", { class: "hint" }, "Set by the app, range " + range(G.rep_range) + "." + (G.learning ? " Learning session " + (n + 1) + " of " + GOALS[d.goal].learning.sessions + "." : "") + (it.rung ? " " + ladderText(it) : ""));
+      }
       else {
         row.appendChild(stepper(it, "sets", "sets", plural(it.sets, "set")));
         row.appendChild(it.mode === "reps" ? stepper(it, "reps", "reps", plural(it.reps, "rep")) : stepper(it, "time_s", "time", it.time_s + "s"));
       }
       li.appendChild(row);
-      if (G && !d.auto) li.appendChild(el("div", { class: "hint rec" }, "Recommended for " + recText(G)));
-      var lw = loaded(it.id) ? SU.lastWeight(it.id) : null, sug = suggestion(it.id);
+      if (D && (D.timed || !d.auto)) li.appendChild(el("div", { class: "hint rec" }, D.rec));
+      if (loaded(it.id) && it.mode === "reps" && it.reps < 5) li.appendChild(el("div", { class: "warn small" }, GOALS.text.under5));
+      var sug = advice(d, it);
       if (lw != null || sug) li.appendChild(el("div", { class: "hint" }, (lw != null ? "Last weight: " + SU.showW(lw) + ". " : "") + (sug || "")));
       if (x.sides && (it.mode === "reps" || x.sides === "switch")) li.appendChild(el("div", { class: "hint" }, dose(it)));
       var mode = el("div", { class: "seg" });
@@ -315,13 +351,13 @@ window.SF_CUSTOM = function (app) {
     w = safe(w); if (!w.items.length) return;
     if (state.session && !window.confirm("You have a workout in progress. Drop it and start this one?")) return;
     state.notice = "";
-    S = { v: 1, id: w.id, name: w.name.trim() || "My workout", items: w.items, warm: w.warm, cool: w.cool, goal: w.goal, auto: w.auto, wt: {}, planned: Math.round(estimate(w) / 60), setsPlanned: setCount(w),
+    S = { v: 1, id: w.id, name: w.name.trim() || "My workout", items: w.items, warm: w.warm, cool: w.cool, goal: w.goal, auto: w.auto, wt: {}, u: 0, planned: Math.round(estimate(w) / 60), setsPlanned: setCount(w),
       phase: "ready", i: 0, s: 0, k: 0, el: 0, restAll: 0, total: 0, reminded: false, paused: false, log: [], savedAt: Date.now() };
-    run(); go(w.warm ? "warm" : "ready");
+    run(); if (w.warm) go("warm"); else arrive();
   }
   function resumeSession() {
     if (!app.screenedOk()) return app.askHealthCheck();
-    S = state.session; S.paused = false; S.wt = S.wt || {};
+    S = state.session; S.paused = false; S.wt = S.wt || {}; S.u = S.u || 0;
     S.items.forEach(function (it) { while (!allowed(it.id)) { it.id = EX[it.id].easier; } }); // the health check may have changed
     run(); if (S.phase === "set" && cur().mode === "time") go("lead"); else go(S.phase, true); // a timed set starts over
   }
@@ -337,6 +373,12 @@ window.SF_CUSTOM = function (app) {
     if (S.s + 1 < cur().sets) return { i: S.i, s: S.s + 1 };
     return S.i + 1 < S.items.length ? { i: S.i + 1, s: 0 } : null;
   }
+  /* Warm-up sets (goal workouts): lighter sets before the first big move per area. Phases wset -> wrest. Skippable, never logged. */
+  function wuNow(i) { i = i == null ? S.i : i; return (warmups(S).filter(function (x) { return x.i === i; })[0] || { sets: [] }).sets; }
+  function hasWarmups(i) { return wuNow(i).length > 0 && !S.log.some(function (e) { return e.i === i; }); }
+  function arrive() { S.u = 0; go(S.s === 0 && hasWarmups(S.i) ? "wset" : "ready"); }
+  function doneWarmupSet() { app.beep(440, 250); app.buzz(120); go("wrest"); }
+  function afterWarmupRest() { if (S.u + 1 < wuNow().length) { S.u++; app.beep(1175, 200); return go("wset"); } begin(); }
   function begin() { app.beep(1175, 200); go(cur().mode === "time" ? "lead" : "set"); }
   function doneSet() {
     var it = cur(), e = { i: S.i, id: it.id, rest_s: null };
@@ -348,7 +390,7 @@ window.SF_CUSTOM = function (app) {
   function afterRest() {
     var n = next(); if (n || S.cool) S.log[S.log.length - 1].rest_s = Math.round(S.restAll);
     if (!n) { if (!S.cool) return finish(true); S.k = 0; return go("cool"); }
-    S.i = n.i; S.s = n.s; begin();
+    S.i = n.i; S.s = n.s; if (!n.s && hasWarmups(n.i)) { app.beep(1175, 200); return arrive(); } begin();
   }
   /* ---------- logging: weight, reps done, effort ---------- */
   function weightNow(i) { // weight for item i: what was typed this session, else the last one used for this move
@@ -356,9 +398,9 @@ window.SF_CUSTOM = function (app) {
     var done = S.log.filter(function (e) { return e.i === i && e.kg != null; }).pop();
     return done ? done.kg : SU.lastWeight(S.items[i].id);
   }
-  function weightField(value, onSet, name) {
+  function weightField(value, onSet, name, title) {
     var lab = el("label", { class: "field wfield" }), inp = el("input", { type: "number", inputmode: "decimal", min: "0", step: state.units === "lb" ? "1" : "0.5", placeholder: "0", "aria-label": "Weight in " + state.units + ", " + name });
-    lab.appendChild(document.createTextNode("Weight (" + state.units + ")"));
+    lab.appendChild(document.createTextNode((title || "Weight") + " (" + state.units + ")"));
     if (value != null) inp.value = SU.toUnits(value);
     inp.addEventListener("change", function () { var kg = inp.value === "" ? null : SU.fromUnits(inp.value); onSet(kg); persist(); });
     lab.appendChild(inp); return lab;
@@ -370,10 +412,11 @@ window.SF_CUSTOM = function (app) {
   }
   function renderLog() {
     var box = $("c-log"), ph = S.phase; box.innerHTML = "";
-    if (ph === "ready" || ph === "set") { // before and during a set: the weight to use
+    if (ph === "ready" || ph === "set" || ph === "wset" || ph === "wrest") { // before and during a set: the weight to use
       var it = cur(); if (!loaded(it.id)) return;
-      box.appendChild(weightField(weightNow(S.i), function (kg) { S.wt[S.i] = kg; }, EX[it.id].name));
-      var tx = [lastTimeText(it.id), suggestion(it.id)].filter(Boolean).join(" · ");
+      var warm = ph[0] === "w";
+      box.appendChild(weightField(weightNow(S.i), function (kg) { S.wt[S.i] = kg; if (warm) render(); }, EX[it.id].name, warm && "Working weight"));
+      var tx = [lastTimeText(it.id), advice(S, it)].filter(Boolean).join(" · ");
       if (!SU.lastSessions(it.id, 1).length) tx = (GYM.start_cue || "");
       if (tx) box.appendChild(el("div", { class: "hint" }, tx));
       return;
@@ -388,83 +431,149 @@ window.SF_CUSTOM = function (app) {
       st.appendChild(a); st.appendChild(el("span", null, plural(e.reps, "rep") + " done")); st.appendChild(z); row.appendChild(st); card.appendChild(row);
     }
     if (loaded(e.id)) card.appendChild(weightField(e.kg, function (kg) { e.kg = kg; S.wt[e.i] = kg; }, x.name));
-    if (e.reps != null && lastOfMove) {
-      card.appendChild(el("div", null, GYM.more_reps_prompt || "Could you have done 2+ more reps?"));
+    var hold = e.reps == null && doseOf(S, it2), key = e.reps != null ? "more2" : "steady"; // holds: only when a goal is set
+    if (lastOfMove && (e.reps != null || hold)) {
+      card.appendChild(el("div", null, e.reps != null ? GYM.more_reps_prompt || "Could you have done 2+ more reps?" : GOALS.text.steady_prompt));
       var yn = el("div", { class: "yn" });
       [[true, "Yes"], [false, "No"]].forEach(function (o) {
-        var b = btn(o[1], "", function () { e.more2 = o[0]; persist(); renderLog(); }); b.setAttribute("aria-pressed", String(e.more2 === o[0])); yn.appendChild(b);
+        var b = btn(o[1], "", function () { e[key] = o[0]; persist(); renderLog(); }); b.setAttribute("aria-pressed", String(e[key] === o[0])); yn.appendChild(b);
       });
       card.appendChild(yn);
     }
     box.appendChild(card);
   }
-  /* ---------- next time: what changes and why ----------
-   * Researcher, 18 Dec: two "2+ more reps: yes" in a row on a weighted move -> suggest the next weight up (never raise it automatically).
-   * Pick for me: double progression inside the goal's rep range (placeholder rules in data/goals-placeholder.js). */
-  function stepText(id) { return EX[id].load ? (GYM.weight_step || {})[EX[id].load] || "the next weight up" : ""; }
-  function suggestion(id) { // for moves not run by "Pick for me"
+  /* ---------- next time: what changes and why (Researcher's rules, 19-21 Dec) ----------
+   * Hit  = every set at the top of the range + "2+ more: yes". 2 in a row -> next weight, or next ladder step; reps back to the bottom.
+   * In range -> aim for 1 more rep than the lowest set. Miss = a set under the bottom: hold; 2 in a row -> about 10% lighter or easier, reps mid-range.
+   * Never more reps and more weight together. Weight and moves are only suggested, never changed for the person. */
+  function stepText(id, goal) { // the smallest step up in weight
+    if (!EX[id].load) return "";
+    var d = goal && GOALS.dose(id, goal, { gym: true });
+    if (!d || !d.step) return "try " + ((GYM.weight_step || {})[EX[id].load] || "the next weight up");
+    return "go up " + (GOALS.load_steps[d.step] ? GOALS.load_steps[d.step][state.units] : d.step);
+  }
+  function suggestion(id, goal) { // for moves not run by "Pick for me"
     if (!loaded(id)) return "";
     var l = SU.lastSessions(id, 2);
-    if (l.length === 2 && l.every(function (s) { return s.sets[s.sets.length - 1].more2 === true; })) return "Two easy sessions in a row: try " + stepText(id) + ".";
+    if (l.length === 2 && l.every(function (s) { return s.sets[s.sets.length - 1].more2 === true; })) return "Two easy sessions in a row: " + stepText(id, goal) + ".";
     return "";
   }
-  function plan(entry, w) { // -> [{ i, id, reps (new target) | null, text }]
-    var out = [], R = GOALS.rules, seen = {};
+  function advice(w, it) { // the one line to show before the move
+    if (layoffNow(it.id)) return GOALS.text.layoff;
+    return w.auto && doseOf(w, it) ? it.tip || "" : suggestion(it.id, w.goal);
+  }
+  /* Sessions in a row (newest first) that pass test(sets), under this goal, since the last change to weight, ladder or version. */
+  function streak(id, goal, test) {
+    var n = 0;
+    for (var i = 0; i < state.history.length; i++) {
+      var e = state.history[i], s = e.kind === "custom" ? e.sets.filter(function (x) { return x.id === id; }) : [];
+      if (!s.length) continue;
+      if (e.goal !== goal || (e.changes || []).some(function (c) { return c.id === id && c.bar; }) || !test(s, e)) break;
+      n++;
+    }
+    return n;
+  }
+  /* -> [{ i, id, text, set: new values for the saved item (Pick for me only), bar: true if weight, ladder or version changed, to: a move to offer, up: an increase, undone if rated "Too hard" }] */
+  function plan(entry, w) {
+    var out = [], R = GOALS.rules;
     w.items.forEach(function (it, i) {
-      if (seen[i]) return; seen[i] = 1;
       var sets = entry.sets.filter(function (e) { return e.i === i && e.id === it.id; }); if (!sets.length) return;
-      var name = EX[it.id].name, G = w.auto && scheme(w, it);
-      if (!G) { var s = suggestion(it.id); if (s) out.push({ i: i, id: it.id, reps: null, text: name + ": " + s }); return; }
-      var lo = G.rep_range[0], hi = G.rep_range[1], target = it.reps, reps = sets.map(function (e) { return e.reps; });
-      var all = sets.length >= it.sets && reps.every(function (n) { return n >= target; }), miss = reps.some(function (n) { return n < lo; });
-      var hist = SU.lastSessions(it.id, Math.max(R.hits_to_add_load, R.misses_to_reduce));
-      function top(h) { return h.sets.every(function (e) { return e.reps >= hi; }) && h.sets[h.sets.length - 1].more2 === true; }
-      function low(h) { return h.sets.some(function (e) { return e.reps < lo; }); }
-      var tops = hist.slice(0, R.hits_to_add_load), lows = hist.slice(0, R.misses_to_reduce);
-      if (tops.length === R.hits_to_add_load && tops.every(top)) {
-        if (loaded(it.id)) out.push({ i: i, id: it.id, reps: lo, text: name + ": top of the range with reps to spare, twice in a row. Try " + stepText(it.id) + ", and aim for " + lo + " reps again." });
-        else { var h = EX[it.id].harder;
-          out.push({ i: i, id: it.id, reps: null, text: name + ": top of the range with reps to spare, twice in a row. " + (h && allowed(h) && visible(h) ? "Try the harder version, " + EX[h].name + " (tap Swap in the builder)." : "Make it harder by lowering slowly, for 3 seconds each rep.") }); }
-      } else if (miss && lows.length === R.misses_to_reduce && lows.every(low)) {
-        var e2 = EX[it.id].easier;
-        out.push({ i: i, id: it.id, reps: lo, text: name + ": under " + lo + " reps " + R.misses_to_reduce + " times in a row. " + (loaded(it.id) ? "Go one step lighter next time." : e2 && visible(e2) ? "Try the easier version, " + EX[e2].name + "." : "Rest a little longer between sets.") });
-      } else if (miss) out.push({ i: i, id: it.id, reps: Math.max(lo, target), text: name + ": a set came in under " + lo + " reps, so we'll hold at " + Math.max(lo, target) + "." });
-      else if (all && target < hi) out.push({ i: i, id: it.id, reps: Math.min(hi, target + R.up_reps_by), text: name + ": you hit " + target + " on every set, so next time aim for " + Math.min(hi, target + R.up_reps_by) + "." });
-      else if (all) out.push({ i: i, id: it.id, reps: null, text: name + ": top of the range. Stay at " + hi + " until it feels easy twice in a row." + (loaded(it.id) ? " Answer the \"2+ more reps\" question after the last set so we can tell." : "") });
-      else out.push({ i: i, id: it.id, reps: null, text: name + ": same again next time, " + target + " reps." });
+      var name = EX[it.id].name, d = doseOf(w, it), full = sets.length >= it.sets, last = sets[sets.length - 1];
+      function add(text, set, bar, to, up) { out.push({ i: i, id: it.id, text: name + ": " + text, set: w.auto ? set || { tip: null } : null, bar: !!bar, to: to || null, up: !!up }); }
+      function useful(id) { return id && visible(id) && allowed(id) ? id : null; }
+      if (d && d.timed) return planHold();
+      if (!w.auto || !d) { var s = suggestion(it.id, w.goal); if (s) add(s, null, false, null, true); return; }
+
+      /* d already counts today's session. The range that applied today is the one the item was tuned to. */
+      var learnt = GOALS[w.goal].learning.sessions, now = sessionsOf(it.id, w.goal), today = GOALS.dose(it.id, w.goal, { gym: SU.gym(), sessions: now - 1 });
+      var lo = today.rep_range[0], hi = today.rep_range[1], target = it.reps, rung = it.rung || 0, low = Math.min.apply(null, sets.map(function (e) { return e.reps; }));
+      var miss = low < lo, graduates = now === learnt && today.learning && !d.learning, ld = loaded(it.id);
+      function isTop(s, e) { return e.rating !== "hard" && s.every(function (x) { return x.reps >= hi; }) && s[s.length - 1].more2 === true; }
+      function isMiss(s) { return s.some(function (x) { return x.reps < lo; }); }
+
+      if (graduates && d.rep_range[0] !== lo) { // Strength, big weighted move: 8-10 -> 6-8
+        var tip = miss ? "Same weight, and aim for " + d.start_reps + " reps." : GOALS.text.learning_done;
+        return add(tip + " It's " + d.sets + " sets of " + range(d.rep_range) + " from now on.", { reps: d.start_reps, lo: d.rep_range[0], tip: tip }, true, null, true);
+      }
+      if (miss && streak(it.id, w.goal, isMiss) >= R.misses_to_reduce) {
+        var mid = Math.round((lo + hi) / 2), why = "under " + lo + " reps " + R.misses_to_reduce + " times in a row. ";
+        if (ld) return add(why + "Go about " + R.reduce_pct + "% lighter next time, and aim for " + mid + " reps.", { reps: mid, tip: "Go about " + R.reduce_pct + "% lighter this time." }, true);
+        if (rung) return add(why + "We'll take away " + (rung === 2 ? "the pause" : "the slow lowering") + ", and aim for " + mid + " reps.", { reps: mid, rung: rung - 1, tip: null }, true);
+        var e2 = EX[it.id].easier && visible(EX[it.id].easier) ? EX[it.id].easier : null;
+        return add(why + (e2 ? "Try the easier version, " + EX[e2].name + ", or rest a little longer. Aim for " + mid + " reps." : "Rest a little longer between sets, and aim for " + mid + " reps."), { reps: mid, tip: null }, true, e2);
+      }
+      if (miss) return add("a set came in under " + lo + " reps, so we'll hold at " + target + ".");
+      if (!full) return add("you skipped a set, so same again next time: " + target + " reps.");
+      if (graduates && it.id !== "knee_raise_chair") return add("that's " + learnt + " sessions done. Next time it's " + d.sets + " sets of " + target + ".", null, false, null, true);
+      if (streak(it.id, w.goal, isTop) >= R.hits_to_add_load) {
+        var top = "top of the range with reps to spare, twice in a row. ";
+        if (ld) { var st = stepText(it.id, w.goal); st = st[0].toUpperCase() + st.slice(1); return add(top + st + ", and aim for " + lo + " reps again.", { reps: lo, tip: st + " this time." }, true, null, true); }
+        var h = EX[it.id].harder;
+        if (rung < 2) return add(top + "Next time: " + GOALS.bodyweight_ladder[rung + 1].text.replace(/^./, function (c) { return c.toLowerCase(); }) + " Back to " + lo + " reps.", { reps: lo, rung: rung + 1, tip: null }, true, null, true);
+        if (useful(h)) return add(top + "You're ready for the harder version, " + EX[h].name + ", at normal speed.", null, false, h, true);
+        if (h && !app.moderateOnly()) return add(top + "The harder version, " + EX[h].name + ", opens at step " + app.harderStep + " of the guided workouts. Until then, stay at " + hi + " slow reps.");
+        return add(!h && w.goal === "strength" ? GOALS.text.topped_out : "you've reached the top for this move. Stay at " + hi + " slow reps.");
+      }
+      var next = Math.min(hi, low + R.up_reps_by);
+      if (low >= hi) return add("top of the range. Stay at " + hi + " until it feels easy twice in a row." + (last.more2 == null ? " Answer the \"2+ more reps\" question after the last set so we can tell." : ""), { reps: hi, tip: null });
+      add(low >= target ? "you did at least " + low + " on every set, so next time aim for " + next + "." : "your lowest set was " + low + ", so next time aim for " + next + " on every set.", { reps: next, tip: null }, false, null, next > target);
+
+      function planHold() { // seconds: +5 a side when every hold reached its time and felt steady
+        var steady = full && last.steady === true && sets.every(function (e) { return e.time_s >= it.time_s; });
+        var n = GOALS.nextHold(it.id, it.time_s, steady), t = { mode: "time", id: it.id, time_s: n.time_s };
+        if (n.time_s !== it.time_s) return add("every hold was steady, so next time " + (w.auto ? "" : "try ") + dose(t) + ".", { time_s: n.time_s }, false, null, true);
+        if (useful(n.next)) return add("steady at " + dose(it) + ". You're ready for " + EX[n.next].name + ".", null, false, n.next, true);
+      }
     });
     return out;
   }
-  function applyPlan(wid, changes, undo) { // update the saved workout (and the draft if it's the same workout)
-    [state.saved.filter(function (w) { return w.id === wid; })[0], state.draft && state.draft.id === wid ? state.draft : null].forEach(function (w) {
-      if (!w) return;
-      changes.forEach(function (c) { var it = w.items[c.i]; if (!it || it.id !== c.id || c.reps == null) return; if (undo) { if (c.was != null) it.reps = c.was; } else { c.was = it.reps; it.reps = c.reps; } });
+  function eachCopy(wid, f) { // the saved workout, and the draft if it's the same workout
+    [state.saved.filter(function (w) { return w.id === wid; })[0], state.draft && state.draft.id === wid ? state.draft : null].forEach(function (w) { if (w) f(w); });
+  }
+  function applyPlan(wid, changes, undo) {
+    eachCopy(wid, function (w) {
+      changes.forEach(function (c) {
+        var it = w.items[c.i]; if (!it || it.id !== c.id || !c.set) return;
+        if (!undo) { c.was = c.was || {}; for (var k in c.set) if (!(k in c.was)) c.was[k] = it[k] == null ? null : it[k]; }
+        var v = undo ? c.was : c.set; for (var j in v || {}) it[j] = v[j];
+      });
     });
   }
-  function afterRating(entry) {
+  function afterRating(entry) { // "Too hard": undo today's increases (Researcher, rule 5). Holds and reductions stay.
     if (!entry || entry.kind !== "custom" || entry.rating !== "hard" || !entry.changes) return "";
-    var up = entry.changes.filter(function (c) { return c.reps != null && c.was != null && c.reps > c.was; });
+    var up = entry.changes.filter(function (c) { return c.up; });
     if (!up.length) return "";
-    applyPlan(entry.workout_id, up, true); up.forEach(function (c) { c.reps = c.was; }); app.save();
-    renderNext(entry);
-    return "Because it felt too hard, we've kept the reps the same as today.";
+    applyPlan(entry.workout_id, up, true);
+    up.forEach(function (c) { var t = entry.targets[c.i]; c.set = null; c.bar = c.up = false; c.to = null; c.text = EX[c.id].name + ": same as today, because it felt too hard" + (t.time_s ? "." : " (" + t.reps + " reps)."); });
+    app.save(); renderNext(entry);
+    return "Because it felt too hard, we've taken back today's increases.";
   }
   function renderNext(entry) {
     var box = $("done-next"); box.innerHTML = "";
     if (!entry || !entry.changes || !entry.changes.length) return;
-    var c = el("div", { class: "card" }); c.appendChild(el("h3", null, "Next time" + (entry.auto ? PH : "")));
-    var ul = el("ul"); entry.changes.forEach(function (x) { ul.appendChild(el("li", null, x.text)); }); c.appendChild(ul); box.appendChild(c);
+    var c = el("div", { class: "card" }); c.appendChild(el("h3", null, "Next time"));
+    var ul = el("ul"); entry.changes.forEach(function (x) {
+      var li = el("li", null, x.text); ul.appendChild(li);
+      var can = false; if (x.to) eachCopy(entry.workout_id, function (w) { if (w.items[x.i] && w.items[x.i].id === x.id) can = true; });
+      if (!can) return;
+      var b = btn("Use " + EX[x.to].name + " next time", "", function () {
+        eachCopy(entry.workout_id, function (w) { if (w.items[x.i] && w.items[x.i].id === x.id) w.items[x.i] = newItem(x.to, w.items[x.i].sets); });
+        x.text = EX[x.id].name + ": swapped for " + EX[x.to].name + " next time."; x.to = null; app.save(); renderNext(entry);
+      });
+      li.appendChild(el("br")); li.appendChild(b);
+    });
+    c.appendChild(ul); box.appendChild(c);
   }
   function skip(whole) {
     if (whole) S.s = cur().sets - 1;
     var n = next();
-    if (n) { S.i = n.i; S.s = n.s; return go("ready"); }
+    if (n) { S.i = n.i; S.s = n.s; return arrive(); }
     if (S.cool) { S.k = 0; return go("cool"); }
     finish(true);
   }
   function stepList() { // next warm-up or cool-down move
     S.k++; if (S.k < list().length) { app.beep(1175, 250); app.buzz(150); return go(S.phase); }
-    if (S.phase === "warm") { app.beep(1320, 300); return go("ready"); }
+    if (S.phase === "warm") { app.beep(1320, 300); return arrive(); }
     finish(true);
   }
   function setPaused(on) { if (!S) return; tick(); if (!S) return; S.paused = on; last = Date.now(); app.keepAwake(!on); persist(); render(); }
@@ -482,6 +591,7 @@ window.SF_CUSTOM = function (app) {
       if (id && !half && EX[id].sides === "switch" && S.el >= dur / 2) { half = true; app.beep(520, 250); app.buzz([80, 60, 80]); }
       if (left <= 0) { S.el = dur; return S.phase === "lead" ? (app.beep(1175, 300), go("set")) : S.phase === "set" ? doneSet() : stepList(); }
     }
+    if (S.phase === "wrest" && !S.reminded && S.el >= GOALS.warmup.rest_s) { S.reminded = true; if (state.restReminder) { app.beep(620, 350); app.buzz([60, 60, 60]); } render(); }
     if (S.phase === "rest" && !S.reminded && next() && restNow() && S.el >= restNow()) {
       S.reminded = true; if (state.restReminder) { app.beep(620, 350); app.buzz([60, 60, 60]); } render();
     }
@@ -492,9 +602,11 @@ window.SF_CUSTOM = function (app) {
     $("c-total").textContent = "Total " + fmt(Math.floor(S.total));
     var dur = duration();
     if (dur != null) $("c-big").textContent = fmt(dur - S.el);
-    else if (S.phase === "rest") $("c-big").textContent = fmt(Math.floor(S.el));
+    else if (S.phase === "rest" || S.phase === "wrest") $("c-big").textContent = fmt(Math.floor(S.el));
   }
   function render() {
+    if ((S.phase === "wset" || S.phase === "wrest") && !wuNow()[S.u]) { S.u = 0; if (!wuNow().length) S.phase = "ready"; } // the move was swapped
+    if (S.phase === "wset" || S.phase === "wrest") return renderWarmup();
     var ph = S.phase, n = next(), it = cur(), timed = ph === "warm" || ph === "cool";
     var target = ph === "rest" ? (n ? S.items[n.i] : null) : timed ? null : it, setNo = ph === "rest" ? (n ? n.s : 0) : S.s, exNo = ph === "rest" ? (n ? n.i : S.i) : S.i;
     var id = timed ? app.resolve(list()[S.k].exercise_id) : target ? target.id : null;
@@ -512,17 +624,19 @@ window.SF_CUSTOM = function (app) {
     var ul = $("c-cues"); ul.innerHTML = "";
     if (ph === "rest" && target) ul.appendChild(el("li", null, "Set " + (setNo + 1) + " of " + target.sets + " · " + dose(target)));
     else if (id) (timed ? EX[id].cues : cues(it)).forEach(function (c) { ul.appendChild(el("li", null, c)); });
-    var Gs = !timed && ph !== "rest" && it && scheme(S, it); if (Gs) ul.appendChild(el("li", null, Gs.effort + "."));
+    var Gs = !timed && ph !== "rest" && it && scheme(S, it);
+    if (Gs) { if (S.auto && it.rung) ul.appendChild(el("li", { class: "chg" }, ladderText(it))); ul.appendChild(el("li", null, Gs.effort + ".")); }
+    if (ph === "rest" && n && !n.s && hasWarmups(n.i)) ul.appendChild(el("li", null, "First: " + plural(wuNow(n.i).length, "warm-up set")));
     renderLog();
     $("c-swap").hidden = !target; $("c-howto").hidden = !id; if (id) $("c-howto").textContent = app.howTo.label(id);
     var main = $("c-main"), more = $("c-more"); more.innerHTML = "";
     function add(l, f) { more.appendChild(btn(l, "", f)); }
-    if (timed) { main.textContent = "Next move"; main.onclick = stepList; if (ph === "warm") add("Skip warm-up", function () { go("ready"); }); else add("Skip cool-down", function () { finish(true); }); }
+    if (timed) { main.textContent = "Next move"; main.onclick = stepList; if (ph === "warm") add("Skip warm-up", arrive); else add("Skip cool-down", function () { finish(true); }); }
     if (ph === "ready") { main.textContent = "Start set " + (S.s + 1); main.onclick = begin; }
     if (ph === "lead") { main.textContent = "Start now"; main.onclick = function () { go("set"); }; }
     if (ph === "set") { main.textContent = "Done"; main.onclick = doneSet; }
     if (ph === "rest") {
-      main.textContent = n ? "Next set" : S.cool ? "Start cool-down" : "Finish workout"; main.onclick = function () { S.paused = false; last = Date.now(); app.keepAwake(true); afterRest(); };
+      main.textContent = n ? (!n.s && hasWarmups(n.i) ? "Next: warm-up set" : "Next set") : S.cool ? "Start cool-down" : "Finish workout"; main.onclick = function () { S.paused = false; last = Date.now(); app.keepAwake(true); afterRest(); };
       add(S.paused ? "Resume clock" : "Pause clock", function () { setPaused(!S.paused); });
       add("Reset clock", function () { tick(); S.el = 0; S.reminded = false; persist(); render(); });
       add("Undo Done", function () { S.log.pop(); S.paused = false; last = Date.now(); app.keepAwake(true); go(it.mode === "time" ? "lead" : "set"); });
@@ -534,6 +648,27 @@ window.SF_CUSTOM = function (app) {
       : nx ? (nx.i === S.i ? "Then: set " + (nx.s + 1) + " of " + it.sets : "Then: " + EX[S.items[nx.i].id].name) : S.cool ? "Then: cool-down" : "Last set!";
     clock();
   }
+  function renderWarmup() {
+    var rest = S.phase === "wrest", it = cur(), all = wuNow(), u = all[S.u], more = $("c-more"), main = $("c-main"), ul = $("c-cues");
+    $("view-custom").classList.toggle("is-rest", rest);
+    $("c-phase").className = "phase " + (rest ? "rest" : "prep");
+    $("c-phase").textContent = rest ? "Rest" : "Warm-up set" + (all.length > 1 ? " " + (S.u + 1) + " of " + all.length : "");
+    $("c-where").textContent = "Exercise " + (S.i + 1) + " of " + S.items.length;
+    $("c-bar").style.width = (100 * S.log.length / S.setsPlanned) + "%";
+    $("c-big").textContent = rest ? fmt(Math.floor(S.el)) : u.pct ? u.reps : "6–8";
+    $("c-sub").textContent = rest ? "About " + u.rest_s + "s. Go when you're ready." : "easy reps" + (EX[u.id].sides ? " each side" : "");
+    $("c-name").textContent = rest ? "Next: " + EX[it.id].name : EX[u.id].name;
+    ul.innerHTML = "";
+    if (rest) ul.appendChild(el("li", null, S.u + 1 < all.length ? "Warm-up set " + (S.u + 2) + " of " + all.length : "Set 1 of " + it.sets + " · " + dose(it)));
+    else { ul.appendChild(el("li", null, warmupText(u, weightNow(S.i)))); ul.appendChild(el("li", null, "Doesn't count toward your sets.")); EX[u.id].cues.slice(0, 2).forEach(function (c) { ul.appendChild(el("li", null, c)); }); }
+    renderLog();
+    $("c-swap").hidden = false; $("c-howto").hidden = false; $("c-howto").textContent = app.howTo.label(rest ? it.id : u.id);
+    main.textContent = !rest ? "Done" : S.u + 1 < all.length ? "Next warm-up set" : "Start set 1"; main.onclick = rest ? afterWarmupRest : doneWarmupSet;
+    more.innerHTML = ""; more.appendChild(btn(all.length > 1 ? "Skip warm-up sets" : "Skip warm-up set", "", function () { go("ready"); }));
+    if (!rest) more.appendChild(btn("Skip exercise", "", function () { skip(true); }));
+    $("c-remind-row").hidden = true; $("c-next").hidden = rest; $("c-next").textContent = "Then: set 1 of " + it.sets;
+    clock();
+  }
   function stopSheet(title) { app.openOverlay({ title: title, resume: function () { app.closeOverlay(); setPaused(false); }, end: function () { app.closeOverlay(); finish(false); }, wrong: title === "Stop and check" }); }
   function hold(open) { // pause while a sheet is open, then go back to how it was
     var was = S.paused; if (!was) setPaused(true);
@@ -543,12 +678,17 @@ window.SF_CUSTOM = function (app) {
   $("c-end").addEventListener("click", function () { setPaused(true); stopSheet("Paused"); });
   $("c-remind").addEventListener("change", function () { setRemind($("c-remind").checked); });
   $("c-howto").addEventListener("click", function () {
-    var n = next(), t = S.phase === "warm" || S.phase === "cool", id = t ? app.resolve(list()[S.k].exercise_id) : S.phase === "rest" ? S.items[n.i].id : cur().id;
+    var n = next(), t = S.phase === "warm" || S.phase === "cool", id = t ? app.resolve(list()[S.k].exercise_id) : S.phase === "rest" ? S.items[n.i].id : S.phase === "wset" ? wuNow()[S.u].id : cur().id;
     S.phase === "rest" ? app.howTo.open(id) : hold(function (done) { app.howTo.open(id, done); }); // the rest stopwatch keeps going
   });
   $("c-swap").addEventListener("click", function () {
     var rest = S.phase === "rest", i = rest ? next().i : S.i;
-    function pick(id) { S.items[i] = newItem(id, S.items[i].sets); if (!rest) go("ready"); else { persist(); render(); } }
+    function pick(id) {
+      var n = newItem(id, S.items[i].sets), had = n.sets, keep = S.log.some(function (e) { return e.i === i; });
+      applyGoal({ goal: S.goal, auto: S.auto, items: [n] }); if (keep) n.sets = had; // sets already done on this slot: keep the count
+      S.items[i] = n; delete S.wt[i]; S.setsPlanned = setCount(S);
+      if (rest) { persist(); render(); } else if (keep) go("ready"); else arrive();
+    }
     rest ? swapSheet(S.items[i].id, pick) : hold(function (done) { swapSheet(S.items[i].id, pick, done); });
   });
 
@@ -559,7 +699,7 @@ window.SF_CUSTOM = function (app) {
       completed: reachedEnd && s.log.length >= s.setsPlanned * 0.9, sets_done: s.log.length, sets_planned: s.setsPlanned, rest_total_s: sum, rest_avg_s: rests.length ? Math.round(sum / rests.length) : null, sets: s.log, rating: null };
     var keep = s.total >= 60 || s.log.length > 0;
     S = null; state.session = null;
-    if (s.goal) { entry.goal = s.goal; entry.auto = !!s.auto; }
+    if (s.goal) { entry.goal = s.goal; entry.auto = !!s.auto; entry.targets = s.items.map(function (it) { return it.mode === "time" ? { time_s: it.time_s } : { reps: it.reps, rung: it.rung || 0 }; }); }
     if (keep) {
       state.history.unshift(entry); state.history = state.history.slice(0, 200);
       entry.changes = plan(entry, s); applyPlan(s.id, entry.changes);
@@ -579,7 +719,7 @@ window.SF_CUSTOM = function (app) {
     sm.appendChild(left); sm.appendChild(el("b", null, e.minutes + " min" + (e.completed ? "" : "*"))); det.appendChild(sm);
     var ul = el("ul");
     e.sets.forEach(function (s) { ul.appendChild(el("li", null, (EX[s.id] ? EX[s.id].name : s.id) + ": " + (s.reps != null ? plural(s.reps, "rep") + (EX[s.id] && EX[s.id].sides ? " each side" : "") + (s.target != null && s.target !== s.reps ? " (aim " + s.target + ")" : "") : s.time_s + "s") +
-      (s.kg != null ? " at " + SU.showW(s.kg) : "") + (s.more2 != null ? ", 2+ more: " + (s.more2 ? "yes" : "no") : "") + (s.rest_s != null ? ", then rested " + fmt(s.rest_s) : ""))); });
+      (s.kg != null ? " at " + SU.showW(s.kg) : "") + (s.more2 != null ? ", 2+ more: " + (s.more2 ? "yes" : "no") : "") + (s.steady != null ? ", steady: " + (s.steady ? "yes" : "no") : "") + (s.rest_s != null ? ", then rested " + fmt(s.rest_s) : ""))); });
     (e.changes || []).forEach(function (c) { ul.appendChild(el("li", { class: "chg" }, "Next time: " + c.text)); });
     ul.appendChild(el("li", null, "Total " + fmt(e.total_s) + (e.rest_avg_s != null ? ", resting " + fmt(e.rest_total_s) : "")));
     det.appendChild(ul); li.appendChild(det); return li;
@@ -587,5 +727,5 @@ window.SF_CUSTOM = function (app) {
 
   document.addEventListener("visibilitychange", function () { if (S) { tick(); if (S) persist(); } });
   return { views: { mine: renderMine, builder: function () { renderBuilder(); }, library: renderLibrary }, renderHome: renderHome, historyItem: historyItem,
-    running: function () { return !!S && !S.paused; }, session: function () { return S; }, estimate: estimate, nudges: nudges, safe: safe, afterRating: afterRating, plan: plan };
+    running: function () { return !!S && !S.paused; }, session: function () { return S; }, estimate: estimate, nudges: nudges, safe: safe, afterRating: afterRating, plan: plan, applyPlan: applyPlan };
 };

@@ -1,9 +1,9 @@
 /* Simply Fitness service worker: network first, cached copy when offline. */
-const VERSION = "7"; // must match ?v= in index.html
+const VERSION = "8"; // must match ?v= in index.html
 const CACHE = "simply-fitness-v" + VERSION;
 const FILES = ["./", "index.html", "css/style.css?v=" + VERSION, "js/app.js?v=" + VERSION,
   "data/workouts.js?v=" + VERSION, "data/library-v0.3.js?v=" + VERSION, "data/library-v0.4.js?v=" + VERSION, "data/library-gym-v0.1.js?v=" + VERSION,
-  "data/plan-v0.2.js?v=" + VERSION, "data/goals-placeholder.js?v=" + VERSION, "data/chat.js?v=" + VERSION, "data/chat-v1.1.js?v=" + VERSION,
+  "data/plan-v0.2.js?v=" + VERSION, "data/workouts-gym-v0.1.js?v=" + VERSION, "data/goals-v1.js?v=" + VERSION, "data/goals-v1.1.js?v=" + VERSION, "data/privacy-v1.js?v=" + VERSION, "data/chat.js?v=" + VERSION, "data/chat-v1.1.js?v=" + VERSION,
   "js/howto.js?v=" + VERSION, "js/setup.js?v=" + VERSION, "js/custom.js?v=" + VERSION,
   "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => {

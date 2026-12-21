@@ -12,12 +12,13 @@
       { title: "Go a little longer", tip: "Your first 45 adds new moves and easy cardio. Pause any time.", sessions: [s(30), s(45), s(30, true)] },
       { title: "Make it yours", tip: "Two 45s this week. Keep it at a pace where you can talk.", sessions: [s(45), s(45), s(30, true)] }
     ],
-    fallback_minutes: 30, hold_step_at: 4, rest_days: 1, restart_week_after_days: 14,
+    fallback_minutes: 30, comeback_days: 8, hold_step_at: 4, rest_days: 1, restart_week_after_days: 14,
     text: {
       rest: "Rest today. An easy walk is great if you feel like it.",
       too_hard: "Your last workout was too hard, so this one is 30 minutes.",
       just_moved_up: "You just moved up a step, so we'll keep this one at 30 minutes. One change at a time.",
       layoff: "Welcome back. Start with 30 minutes, from the beginning of this week. If you've been ill or your health has changed, retake the health check first.",
+      comeback: "Good to see you. We'll start back with 30 minutes today.",
       sore: "You were very sore after your last workout, so this one is 30 minutes.",
       hold: "Great work. We'll hold this step until you finish the plan. Harder moves come after that.",
       finished: "You finished the 4-week plan! Keep going with 2 or 3 workouts a week. Mix 30s and 45s, and try a 60 when you're ready."
@@ -37,6 +38,7 @@
         var x = P.weeks[w].sessions[i], why = null, up = lastStepUp && new Date(lastStepUp).getTime();
         if (x.minutes > P.fallback_minutes) {
           if (layoff) why = "layoff";
+          else if (last && days(last, now) >= P.comeback_days) why = "comeback"; // 21 Dec
           else if (soreFor && history[0] && history[0].date === soreFor) why = "sore";
           else if (rating === "hard") why = "too_hard";
           else if (!had45 && up && now - up < D.progression.min_days_between_step_ups * DAY) why = "just_moved_up";
