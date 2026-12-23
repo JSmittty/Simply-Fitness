@@ -9,7 +9,17 @@ window.SF_SETUP = function (app) {
   function gym() { return !!(state.equip && state.equip.gym); }
   function has(tag) { return gym() && (state.equip.off || []).indexOf(tag) < 0; }
   /* A move can be shown: bodyweight moves always; gym moves only on the gym track with every tag ticked. */
-  function available(id) { var x = EX[id]; return !!x && (!x.gym || (gym() && x.equipment.every(has))); }
+  function available(id) { var x = EX[id]; return !!x && (!x.gym || (gym() && x.equipment.every(has))) && !pregHidden(id); }
+  /* Pregnancy mode (Chat & Safety, 22 Dec): hide moves lying on the back or face down. Nothing about weeks or due dates is stored. */
+  var PG = app.CHAT.pregnancy || { hide: [], swap: {} };
+  function pregnant() { return !!state.pregnant; }
+  function pregHidden(id) { return pregnant() && (PG.hide.indexOf(id) >= 0 || !!(EX[id] && EX[id].on_back)); }
+  /* The move to use instead in guided workouts: the listed swap, else the easier version if it isn't hidden, else march. */
+  function pregSwap(id) {
+    if (!pregHidden(id)) return id;
+    var to = PG.swap[id]; if (to && EX[to] && !pregHidden(to)) return to;
+    var e = EX[id].easier; return e && EX[e] && !pregHidden(e) ? e : "march";
+  }
   function label(tag) { return G.equipment[tag] || tag.replace(/_/g, " "); }
   function needs(id) { var x = EX[id]; return x.gym ? x.equipment.map(label) : x.equipment; }
 
@@ -58,7 +68,17 @@ window.SF_SETUP = function (app) {
   $("su-done").addEventListener("click", function () { app.show("home"); });
 
   /* ---------- Settings ---------- */
+  /* ---------- pregnancy question: asked after the health check only when "pregnant or unsure" was Yes ---------- */
+  function renderPreg() {
+    $("pg-q").textContent = PG.question; $("pg-help").textContent = PG.help;
+  }
+  function setPreg(on) { state.pregnant = on; state.pregAsked = true; app.save(); }
+  $("pg-yes").addEventListener("click", function () { setPreg(true); app.show(needsSetup() ? "setup" : "home"); });
+  $("pg-no").addEventListener("click", function () { setPreg(false); app.show(needsSetup() ? "setup" : "home"); });
+  function needsSetup() { return !state.equip; }
+
   function renderSettings() {
+    $("set-preg").checked = pregnant(); $("set-preg-label").textContent = PG.setting;
     app.howTo.privacyInto($("set-privacy"));
     var ok = app.howTo.agreed(); $("set-yt").hidden = !ok;
     Array.prototype.forEach.call(document.querySelectorAll("#set-track button"), function (b) {
@@ -72,6 +92,7 @@ window.SF_SETUP = function (app) {
     b.addEventListener("click", function () { setTrack(b.dataset.track === "gym"); renderSettings(); });
   });
 
+  $("set-preg").addEventListener("change", function () { setPreg($("set-preg").checked); });
   $("set-yt-off").addEventListener("click", function () { state.videoOk = null; app.save(); renderSettings(); });
 
   /* ---------- weights ---------- */
@@ -96,7 +117,8 @@ window.SF_SETUP = function (app) {
     return null;
   }
 
-  return { views: { setup: renderSetup, settings: renderSettings }, gym: gym, has: has, available: available, label: label, needs: needs,
+  return { views: { setup: renderSetup, settings: renderSettings, preg: renderPreg }, gym: gym, pregnant: pregnant, pregHidden: pregHidden, pregSwap: pregSwap, pregNote: PG.note, has: has, available: available, label: label, needs: needs,
     toUnits: toUnits, fromUnits: fromUnits, showW: showW, lastSessions: lastSessions, lastWeight: lastWeight,
-    needsSetup: function () { return !state.equip; } };
+    needsSetup: needsSetup,
+    needsPreg: function () { return !!(app.CHAT.pregnancy && state.screenAnswers && state.screenAnswers.unsure && !state.pregAsked); } };
 };

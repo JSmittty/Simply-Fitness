@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css?v=8">
+<link rel="stylesheet" href="css/style.css?v=9">
 </head>
 <body>
 <header class="top">
@@ -43,6 +43,17 @@
     <p class="hint">You can change this any time in Settings.</p>
   </section>
 
+  <!-- Pregnancy question: asked once after the health check, only if "pregnant or unsure" was Yes -->
+  <section id="view-preg" class="view" hidden>
+    <h2>One more question</h2>
+    <p id="pg-q" class="q-big"></p>
+    <p id="pg-help" class="hint"></p>
+    <div class="setup-ans">
+      <button id="pg-yes" class="btn big">Yes</button>
+      <button id="pg-no" class="btn big">No</button>
+    </div>
+  </section>
+
   <!-- Settings -->
   <section id="view-settings" class="view" hidden>
     <h2>Settings</h2>
@@ -60,6 +71,18 @@
       <p id="set-check" class="hint"></p>
       <button class="btn small" data-recheck>Retake health check</button>
     </div>
+    <div class="card" id="set-preg-card">
+      <h3>Pregnancy</h3>
+      <label class="check"><input id="set-preg" type="checkbox"><span id="set-preg-label"></span></label>
+    </div>
+    <div class="card">
+      <h3>Your data</h3>
+      <p>Your workouts stay on this phone. We don't sell or share them.</p>
+      <p class="hint">Back up to a file you keep, then restore it on a new phone or after clearing your browser.</p>
+      <div class="two"><button id="bk-save" class="btn small">Back up my workouts</button><button id="bk-load" class="btn small">Restore from a file</button></div>
+      <input id="bk-file" type="file" accept=".json,application/json" hidden>
+      <p id="bk-msg" class="hint" role="status"></p>
+    </div>
     <div class="card">
       <h3>Privacy</h3>
       <div id="set-privacy" class="privacy"></div>
@@ -72,11 +95,14 @@
     <button class="btn small back" data-go="home">‹ Back</button>
     <h2>4-week beginner plan</h2>
     <div id="plan-body"></div>
+    <div id="plan-how" class="card"></div>
   </section>
 
   <!-- Start screen -->
   <section id="view-home" class="view" hidden>
     <h2>Choose your workout</h2>
+    <div id="home-week" class="weekcount" role="status"></div>
+    <div id="home-card"></div>
     <p id="home-notice" class="notice" role="status" hidden></p>
     <div id="home-resume" class="card" hidden></div>
     <div class="choices">
@@ -243,12 +269,14 @@
     <div class="stats">
       <div><b id="st-total">0</b><span>workouts</span></div>
       <div><b id="st-week">0</b><span>this week</span></div>
+      <div><b id="st-weeks">0</b><span>weeks active</span></div>
       <div><b id="st-min">0</b><span>minutes</span></div>
     </div>
     <div class="card">
       <b id="st-level"></b><div class="hint" id="st-step"></div>
       <div id="step-bar" class="step-bar" aria-hidden="true"></div>
       <div class="hint">Move up: finish 2 workouts in a row rated Easy within a week. Aim for 2 or 3 workouts a week, with a rest day between.</div>
+      <button id="pr-how" class="btn small">How your plan works</button>
     </div>
     <ul id="history" class="history"></ul>
   </section>
@@ -292,20 +320,24 @@
 </nav>
 
 <!-- Bump ?v= here and VERSION in sw.js together, so phones never mix old and new files. -->
-<script src="data/workouts.js?v=8"></script>
-<script src="data/library-v0.3.js?v=8"></script>
-<script src="data/library-v0.4.js?v=8"></script>
-<script src="data/library-gym-v0.1.js?v=8"></script>
-<script src="data/workouts-gym-v0.1.js?v=8"></script>
-<script src="data/plan-v0.2.js?v=8"></script>
-<script src="data/goals-v1.js?v=8"></script>
-<script src="data/goals-v1.1.js?v=8"></script>
-<script src="data/privacy-v1.js?v=8"></script>
-<script src="data/chat.js?v=8"></script>
-<script src="data/chat-v1.1.js?v=8"></script>
-<script src="js/howto.js?v=8"></script>
-<script src="js/setup.js?v=8"></script>
-<script src="js/custom.js?v=8"></script>
-<script src="js/app.js?v=8"></script>
+<script src="data/workouts.js?v=9"></script>
+<script src="data/library-v0.3.js?v=9"></script>
+<script src="data/library-v0.4.js?v=9"></script>
+<script src="data/library-gym-v0.1.js?v=9"></script>
+<script src="data/workouts-gym-v0.1.js?v=9"></script>
+<script src="data/plan-v0.2.js?v=9"></script>
+<script src="data/goals-v1.js?v=9"></script>
+<script src="data/goals-v1.1.js?v=9"></script>
+<script src="data/easier-week-v1.js?v=9"></script>
+<script src="data/demos-v0.1.js?v=9"></script>
+<script src="data/privacy-v1.js?v=9"></script>
+<script src="data/chat.js?v=9"></script>
+<script src="data/chat-v1.1.js?v=9"></script>
+<script src="data/chat-v1.2.js?v=9"></script>
+<script src="js/howto.js?v=9"></script>
+<script src="js/setup.js?v=9"></script>
+<script src="js/custom.js?v=9"></script>
+<script src="js/extras.js?v=9"></script>
+<script src="js/app.js?v=9"></script>
 </body>
 </html>

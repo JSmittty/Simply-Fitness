@@ -241,3 +241,10 @@ body.in-player, body.in-safety { padding-bottom: 0; }
 #pl-wrong, #c-wrong { background: var(--danger); color: #16090b; border-color: #fff; font-weight: 700; }
 #pl-wrong::before, #c-wrong::before { content: "\26A0\FE0E  "; }
 @media (max-width: 350px) { .stickybar { gap: 6px; } .stickybar .btn { padding: 8px 7px; font-size: .84rem; } }
+/* v9: weekly count, start-screen cards */
+.weekcount { margin: 6px 0 2px; }
+.weekcount b { color: var(--accent-text); }
+.card.easy { border-color: var(--rest); }
+#pr-how { margin-top: 10px; }
+.stats { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.stats b { font-size: 1.5rem; }

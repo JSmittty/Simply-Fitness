@@ -25,7 +25,7 @@ window.SF_CUSTOM = function (app) {
   /* ---------- goals: "Pick for me" / "I'll set my own" (Researcher's schemes, Programmer's data/goals-v1*.js) ---------- */
   /* Sessions logged for this move under this goal. "Too hard" ones don't count, so nobody leaves the learning sessions on a bad day. */
   function sessionsOf(id, goal) {
-    return state.history.filter(function (e) { return e.kind === "custom" && e.goal === goal && e.rating !== "hard" && e.sets.some(function (x) { return x.id === id; }); }).length;
+    return state.history.filter(function (e) { return e.kind === "custom" && e.goal === goal && e.rating !== "hard" && !e.easy && e.sets.some(function (x) { return x.id === id; }); }).length;
   }
   function doseOf(w, it) { // the goal's dose for this move, or null (no goal, cardio, stretches, or the person switched reps/time)
     if (!w.goal || !GOALS[w.goal]) return null;
@@ -61,11 +61,14 @@ window.SF_CUSTOM = function (app) {
     return { id: id, sets: sets || d.sets, mode: d.mode, reps: d.reps || 10, time_s: d.time_s || 30 };
   }
   /* A copy that is safe to show or start now: unknown moves dropped, harder moves the user can't use replaced by the nearest easier one. */
+  function goalOk(g) { return GOALS[g] && !(g === "strength" && app.moderateOnly()) ? g : null; } // Chat & Safety, 22 Dec: Strength is off for moderate-only users
   function safe(w) {
-    var out = { id: w.id, name: String(w.name || "").slice(0, 40), warm: w.warm !== false, cool: w.cool !== false, goal: GOALS[w.goal] ? w.goal : null, auto: !!w.auto, items: [], changed: [] };
+    var g = goalOk(w.goal) || (w.goal === "strength" && GOALS.hypertrophy ? "hypertrophy" : null);
+    var out = { id: w.id, name: String(w.name || "").slice(0, 40), warm: w.warm !== false, cool: w.cool !== false, goal: g, auto: !!w.auto && !!g, items: [], changed: [], goalChanged: !!w.goal && g !== w.goal };
     (w.items || []).forEach(function (it) {
       if (!it || !EX[it.id]) return;
       var id = it.id; while (id && !allowed(id)) id = EX[id].easier;
+      if (id && SU.pregHidden(id)) id = SU.pregSwap(id); // pregnancy mode: the standing or seated swap
       if (id && !visible(id)) id = swapsOf(id).filter(function (a) { return allowed(a) && !EX[a].gym; })[0] || null; // gym move the user can't use now: nearest bodyweight swap
       if (!id) return;
       var n = id === it.id ? { id: id, sets: it.sets, mode: it.mode === "time" ? "time" : "reps", reps: it.reps, time_s: it.time_s, goal: it.goal, lo: it.lo, rung: Math.max(0, Math.min(2, Math.floor(it.rung) || 0)), tip: typeof it.tip === "string" ? it.tip : null } : newItem(id, it.sets);
@@ -76,7 +79,8 @@ window.SF_CUSTOM = function (app) {
     applyGoal(out);
     return out;
   }
-  function changedText(w) { return w.changed.length ? "Some moves are off for you right now (harder moves, or equipment you don't have), so we swapped in: " + w.changed.map(function (id) { return EX[id].name; }).join(", ") + "." : ""; }
+  function changedText(w) { return (w.goalChanged ? (app.CHAT.texts ? app.CHAT.texts.strength_moderate : "Strength is off for you.") + " " : "") + changedText2(w); }
+  function changedText2(w) { return w.changed.length ? "Some moves are off for you right now (harder moves, or equipment you don't have), so we swapped in: " + w.changed.map(function (id) { return EX[id].name; }).join(", ") + "." : ""; }
   function restOf(id) { return EX[id].suggested_rest_s || 0; }
   function workSec(it) { return it.mode === "time" ? it.time_s : it.reps * B.seconds_per_rep * (EX[it.id].sides ? 2 : 1); }
   function part(type) { return app.DATA.workouts[0].blocks.filter(function (b) { return b.type === type; })[0].steps; }
@@ -165,12 +169,12 @@ window.SF_CUSTOM = function (app) {
       c.appendChild(el("h3", null, w.name));
       c.appendChild(el("div", { class: "hint" }, "About " + Math.round(estimate(w) / 60) + " min · " + plural(w.items.length, "exercise") + " · " + plural(setCount(w), "set")));
       c.appendChild(el("div", { class: "hint" }, w.items.map(function (it) { return EX[it.id].name; }).join(", ")));
-      if (w.changed.length) c.appendChild(el("p", { class: "warn" }, changedText(w)));
+      if (w.changed.length || w.goalChanged) c.appendChild(el("p", { class: "warn" }, changedText(w)));
       var row = el("div", { class: "three" }), go = btn("Start", "primary", function () { start(w); }, "Start " + w.name);
       go.disabled = !app.screenedOk() || !w.items.length;
       row.appendChild(go);
       row.appendChild(btn("Edit", "", function () { edit(raw); }, "Edit " + w.name));
-      row.appendChild(btn("Delete", "danger", function () {
+      row.appendChild(btn("Delete", "", function () {
         if (!window.confirm("Delete \"" + w.name + "\"?")) return;
         state.saved = state.saved.filter(function (x) { return x.id !== raw.id; });
         if (state.draft && state.draft.id === raw.id) state.draft.id = null;
@@ -198,10 +202,13 @@ window.SF_CUSTOM = function (app) {
     var seg = el("div", { class: "seg wide" });
     GOALS.list.concat([null]).forEach(function (g) {
       var b = el("button", { type: "button", "aria-pressed": String(d.goal === g) }, g ? GOALS[g].name : "No goal");
+      if (g && !goalOk(g)) b.disabled = true;
       b.addEventListener("click", function () { d.goal = g; if (!g) d.auto = false; else if (d.auto == null) d.auto = true; touch(); renderBuilder(); });
       seg.appendChild(b);
     });
     box.appendChild(seg);
+    if (app.moderateOnly() && app.CHAT.texts) box.appendChild(el("p", { class: "hint" }, app.CHAT.texts.strength_moderate));
+    if (app.easyOn()) box.appendChild(el("p", { class: "notice" }, app.DATA.easier_week.text.during));
     if (!d.goal) { box.appendChild(el("p", { class: "hint" }, "Pick a goal and the app can set your sets, reps and rest, or recommend them.")); return; }
     var G = GOALS[d.goal], m = el("div", { class: "seg wide" }), rr = SU.gym() ? G.rep_range : G.bodyweight.rep_range;
     [[true, "Pick for me"], [false, "I'll set my own"]].forEach(function (o) {
@@ -218,6 +225,7 @@ window.SF_CUSTOM = function (app) {
   function renderBuilder(focus) {
     var d = draft(), s = safe(d), note = changedText(s);
     if (s.changed.length || s.items.length !== d.items.length) { d.items = s.items; touch(); }
+    if (s.goalChanged) { d.goal = s.goal; d.auto = s.auto; touch(); }
     if (applyGoal(d)) touch();
     blockedNote();
     if ($("b-name").value !== d.name) $("b-name").value = d.name;
@@ -269,7 +277,7 @@ window.SF_CUSTOM = function (app) {
       act.appendChild(mode);
       act.appendChild(btn("Swap", "", function () { swapSheet(it.id, function (id) { d.items[i] = newItem(id, it.sets); touch(); renderBuilder(); }); }, "Swap " + x.name));
       act.appendChild(btn(app.howTo.label(it.id), "", function () { app.howTo.open(it.id); }, app.howTo.label(it.id) + ": " + x.name));
-      act.appendChild(btn("Remove", "danger", function () { d.items.splice(i, 1); touch(); renderBuilder(); }, "Remove " + x.name));
+      act.appendChild(btn("Remove", "", function () { d.items.splice(i, 1); touch(); renderBuilder(); }, "Remove " + x.name));
       li.appendChild(act); ol.appendChild(li);
     });
     $("b-save").disabled = !d.items.length; $("b-save").textContent = d.id && !d.dirty ? "Saved" : "Save";
@@ -351,9 +359,18 @@ window.SF_CUSTOM = function (app) {
     w = safe(w); if (!w.items.length) return;
     if (state.session && !window.confirm("You have a workout in progress. Drop it and start this one?")) return;
     state.notice = "";
-    S = { v: 1, id: w.id, name: w.name.trim() || "My workout", items: w.items, warm: w.warm, cool: w.cool, goal: w.goal, auto: w.auto, wt: {}, u: 0, planned: Math.round(estimate(w) / 60), setsPlanned: setCount(w),
+    var easy = app.easyOn(); if (easy) w.items = w.items.map(easier);
+    S = { v: 1, easy: easy, id: w.id, name: w.name.trim() || "My workout", items: w.items, warm: w.warm, cool: w.cool, goal: w.goal, auto: w.auto, wt: {}, u: 0, planned: Math.round(estimate(w) / 60), setsPlanned: setCount(w),
       phase: "ready", i: 0, s: 0, k: 0, el: 0, restAll: 0, total: 0, reminded: false, paused: false, log: [], savedAt: Date.now() };
     run(); if (w.warm) go("warm"); else arrive();
+  }
+  /* Easier week (Programmer's data/easier-week-v1.js): same moves and weight, one fewer set (3 -> 2; 2 and 1 stay),
+     holds do one fewer round, the slow or pause step is dropped. Cardio and stretches are unchanged. */
+  function easier(it) {
+    var g = EX[it.id].muscle_groups[0], n = copy(it);
+    if (g === "cardio" || g === "mobility") return n;
+    n.sets = it.mode === "time" ? Math.max(1, it.sets - 1) : it.sets > 2 ? it.sets - 1 : it.sets;
+    n.rung = 0; return n;
   }
   function resumeSession() {
     if (!app.screenedOk()) return app.askHealthCheck();
@@ -416,7 +433,7 @@ window.SF_CUSTOM = function (app) {
       var it = cur(); if (!loaded(it.id)) return;
       var warm = ph[0] === "w";
       box.appendChild(weightField(weightNow(S.i), function (kg) { S.wt[S.i] = kg; if (warm) render(); }, EX[it.id].name, warm && "Working weight"));
-      var tx = [lastTimeText(it.id), advice(S, it)].filter(Boolean).join(" · ");
+      var tx = [lastTimeText(it.id), S.easy ? "Easier week: same weight as last time." : advice(S, it)].filter(Boolean).join(" · ");
       if (!SU.lastSessions(it.id, 1).length) tx = (GYM.start_cue || "");
       if (tx) box.appendChild(el("div", { class: "hint" }, tx));
       return;
@@ -467,7 +484,7 @@ window.SF_CUSTOM = function (app) {
     var n = 0;
     for (var i = 0; i < state.history.length; i++) {
       var e = state.history[i], s = e.kind === "custom" ? e.sets.filter(function (x) { return x.id === id; }) : [];
-      if (!s.length) continue;
+      if (!s.length || e.easy) continue; // easier-week workouts are neither hits nor misses
       if (e.goal !== goal || (e.changes || []).some(function (c) { return c.id === id && c.bar; }) || !test(s, e)) break;
       n++;
     }
@@ -625,7 +642,8 @@ window.SF_CUSTOM = function (app) {
     if (ph === "rest" && target) ul.appendChild(el("li", null, "Set " + (setNo + 1) + " of " + target.sets + " · " + dose(target)));
     else if (id) (timed ? EX[id].cues : cues(it)).forEach(function (c) { ul.appendChild(el("li", null, c)); });
     var Gs = !timed && ph !== "rest" && it && scheme(S, it);
-    if (Gs) { if (S.auto && it.rung) ul.appendChild(el("li", { class: "chg" }, ladderText(it))); ul.appendChild(el("li", null, Gs.effort + ".")); }
+    if (S.easy && !timed && ph !== "rest" && it) ul.appendChild(el("li", { class: "chg" }, app.DATA.easier_week.text.during));
+    else if (Gs) { if (S.auto && it.rung) ul.appendChild(el("li", { class: "chg" }, ladderText(it))); ul.appendChild(el("li", null, Gs.effort + ".")); }
     if (ph === "rest" && n && !n.s && hasWarmups(n.i)) ul.appendChild(el("li", null, "First: " + plural(wuNow(n.i).length, "warm-up set")));
     renderLog();
     $("c-swap").hidden = !target; $("c-howto").hidden = !id; if (id) $("c-howto").textContent = app.howTo.label(id);
@@ -700,9 +718,11 @@ window.SF_CUSTOM = function (app) {
     var keep = s.total >= 60 || s.log.length > 0;
     S = null; state.session = null;
     if (s.goal) { entry.goal = s.goal; entry.auto = !!s.auto; entry.targets = s.items.map(function (it) { return it.mode === "time" ? { time_s: it.time_s } : { reps: it.reps, rung: it.rung || 0 }; }); }
+    if (s.easy) entry.easy = true;
     if (keep) {
       state.history.unshift(entry); state.history = state.history.slice(0, 200);
-      entry.changes = plan(entry, s); applyPlan(s.id, entry.changes);
+      entry.changes = s.easy ? [] : plan(entry, s); applyPlan(s.id, entry.changes); // easier week: targets stay where they were
+      app.logged(entry);
     }
     app.save();
     app.showDone(keep ? entry : null, reachedEnd ? "Workout complete!" : "Workout ended",
