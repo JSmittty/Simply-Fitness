@@ -1,6 +1,7 @@
 /* Simply Fitness: weekly count, comeback card, Easier week, "How your plan works" and backup.
  * Researcher 21 Dec (retention rules), 22 Dec (Easier week); Programmer 23 Dec (data/easier-week-v1.js); Chat & Safety 22 Dec (comeback_card_rule).
  * state.easy = null | { left: workouts still to go, at } · state.easyEndedAt · state.easyAfter (show "Easier week done" once)
+ * state.days: workout days picked (0 = Monday) · state.dayTime "HH:MM" · state.dayAlarm (reminder in the calendar file, off by default)
  * state.easySkipAt / state.comebackSkip: "Not now" answers · state.soreDates: "too sore" reports · state.lastStopAt: last "Something feels wrong" stop */
 window.SF_EXTRAS = function (app) {
   "use strict";
@@ -19,7 +20,96 @@ window.SF_EXTRAS = function (app) {
   /* ---------- weekly count (never a zero, never "streak lost") ---------- */
   function weekText() {
     var n = thisWeek();
-    return n >= TARGET ? "Week done. Anything more is a bonus." : n ? n + " of " + TARGET + " this week" : "Aim for " + TARGET + " workouts this week. Pick your days.";
+    return n >= TARGET ? "Week done. Anything more is a bonus." : n ? n + " of " + TARGET + " this week" : "Aim for " + TARGET + " workouts this week.";
+  }
+
+  /* ---------- workout days + "Add to my calendar" (Researcher 21 Dec: same days each week; reminders optional, off by default) ---------- */
+  var DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], ICS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+  function days() { return (Array.isArray(state.days) ? state.days : []).filter(function (d) { return d >= 0 && d < 7; }).sort(); }
+  function todayIdx() { return (new Date().getDay() + 6) % 7; }
+  function doneToday() { var d = new Date(); d.setHours(0, 0, 0, 0); return state.history.some(function (e) { return t(e) >= d.getTime(); }); }
+  function dayLine() {
+    var d = days(); if (!d.length) return null;
+    return "Your days: " + d.map(function (i) { return DAYS[i]; }).join(", ") + "." + (d.indexOf(todayIdx()) >= 0 && !doneToday() && thisWeek() < TARGET ? " Today's one of them." : "");
+  }
+  function renderDays() {
+    var box = $("days-pick"), d = days(); box.innerHTML = "";
+    DAYS.forEach(function (name, i) {
+      var b = el("button", { type: "button", "aria-pressed": d.indexOf(i) >= 0 ? "true" : "false" }, name);
+      b.addEventListener("click", function () { var x = days(), k = x.indexOf(i); if (k >= 0) x.splice(k, 1); else x.push(i); state.days = x; app.save(); renderDays(); });
+      box.appendChild(b);
+    });
+    $("days-time").value = state.dayTime || "18:00"; $("days-alarm").checked = !!state.dayAlarm;
+    var back = d.some(function (i) { return d.indexOf((i + 1) % 7) >= 0; });
+    $("days-msg").textContent = !d.length ? "No days picked yet." : d.length === 1 ? "One day picked. Two a week is the goal for the first month." : back ? "Some of your days are back to back. A rest day between workouts helps you recover." : "";
+    $("days-ics").disabled = !d.length;
+  }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function icsText() {
+    var d = days(), tm = (state.dayTime || "18:00").split(":"), now = new Date(), first = new Date(now);
+    first.setHours(+tm[0] || 0, +tm[1] || 0, 0, 0);
+    while (d.indexOf((first.getDay() + 6) % 7) < 0) first.setDate(first.getDate() + 1); // first event falls on a picked day
+    var stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+/, ""), url = new URL(".", location.href).href;
+    var loc = first.getFullYear() + pad(first.getMonth() + 1) + pad(first.getDate()) + "T" + pad(first.getHours()) + pad(first.getMinutes()) + "00"; // floating local time
+    var L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Simply Fitness//Workout days//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "BEGIN:VEVENT",
+      "UID:simply-fitness-days-" + now.getTime() + "@simply-fitness", "DTSTAMP:" + stamp, "DTSTART:" + loc, "DURATION:PT" + (state.lastMin || 30) + "M",
+      "RRULE:FREQ=WEEKLY;BYDAY=" + d.map(function (i) { return ICS[i]; }).join(","), "SUMMARY:Simply Fitness workout",
+      "DESCRIPTION:Open Simply Fitness: " + url, "URL:" + url];
+    if (state.dayAlarm) L.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Simply Fitness workout in 30 minutes", "TRIGGER:-PT30M", "END:VALARM");
+    L.push("END:VEVENT", "END:VCALENDAR");
+    return L.join("\r\n") + "\r\n";
+  }
+  $("days-time").addEventListener("change", function () { if (/^\d\d:\d\d$/.test($("days-time").value)) { state.dayTime = $("days-time").value; app.save(); } });
+  $("days-alarm").addEventListener("change", function () { state.dayAlarm = $("days-alarm").checked; app.save(); });
+  $("days-ics").addEventListener("click", function () {
+    if (!days().length) return;
+    try {
+      var a = el("a", { href: URL.createObjectURL(new Blob([icsText()], { type: "text/calendar;charset=utf-8" })), download: "simply-fitness-workout-days.ics" });
+      document.body.appendChild(a); a.click(); a.remove();
+      $("days-msg").textContent = "Calendar file made. Open it from your downloads to add the event. If you change your days later, delete the old event first.";
+    } catch (e) { $("days-msg").textContent = "Couldn't make the calendar file on this browser."; }
+  });
+  renderDays();
+
+  /* ---------- best sets (Build your own history) ---------- */
+  function better(c, o) {
+    if (c.w !== o.w) return c.w > o.w;
+    if (c.w) return c.kg > o.kg || (c.kg === o.kg && c.reps > o.reps);
+    return c.time ? c.time_s > o.time_s : c.reps > o.reps;
+  }
+  function bestOf(list) { // oldest first, so a tie keeps the date it was first reached
+    var b = {};
+    for (var k = list.length - 1; k >= 0; k--) {
+      var e = list[k]; if (e.kind !== "custom" || !Array.isArray(e.sets)) continue;
+      e.sets.forEach(function (s) {
+        if (!app.EX[s.id]) return;
+        var c = s.kg != null ? { w: 1, kg: s.kg, reps: s.reps || 0 } : s.reps != null ? { w: 0, reps: s.reps } : s.time_s != null ? { w: 0, time: 1, time_s: s.time_s } : null;
+        if (!c) return; c.date = e.date;
+        if (!b[s.id] || (!!b[s.id].time === !!c.time && better(c, b[s.id]))) b[s.id] = c;
+      });
+    }
+    return b;
+  }
+  function bestText(id, c) {
+    var x = app.EX[id], side = x.sides ? " each side" : "";
+    return c.w ? app.setup.showW(c.kg) + " × " + c.reps + side : c.time ? c.time_s + "s" + side : c.reps + (c.reps === 1 ? " rep" : " reps") + side;
+  }
+  function renderBests() {
+    var b = bestOf(state.history), ids = Object.keys(b).sort(function (p, q) { return t(b[q]) - t(b[p]); }), ul = $("best-list");
+    ul.innerHTML = ""; $("best-count").textContent = ids.length ? "· " + ids.length + (ids.length === 1 ? " move" : " moves") : "";
+    if (!ids.length) { ul.appendChild(el("li", null, "Log a Build your own workout and your best sets show up here.")); return; }
+    ids.forEach(function (id) {
+      var li = el("li"), left = el("div");
+      left.appendChild(el("div", null, app.EX[id].name));
+      left.appendChild(el("small", null, new Date(b[id].date).toLocaleDateString(undefined, { month: "short", day: "numeric" })));
+      li.appendChild(left); li.appendChild(el("b", null, bestText(id, b[id]))); ul.appendChild(li);
+    });
+  }
+  function newBests(entry) { // moves done before that beat their old best (a first try isn't a "best")
+    if (entry.kind !== "custom") return [];
+    var old = bestOf(state.history.filter(function (e) { return e !== entry; })), now = bestOf([entry]);
+    return Object.keys(now).filter(function (id) { return old[id] && !!old[id].time === !!now[id].time && better(now[id], old[id]); })
+      .map(function (id) { return app.EX[id].name + " " + bestText(id, now[id]); });
   }
 
   /* ---------- Easier week ---------- */
@@ -43,7 +133,8 @@ window.SF_EXTRAS = function (app) {
   }
   /* Called with every workout kept in history, before it is rated. */
   function logged(entry) {
-    var prev = state.history[1];
+    var prev = state.history[1], nb = newBests(entry);
+    if (nb.length) entry.bests = nb;
     if (prev && t(entry) - t(prev) >= BACK_DAYS * DAY) entry.back = true;
     if (entry.easy && state.easy) {
       state.easy.left--;
@@ -61,13 +152,17 @@ window.SF_EXTRAS = function (app) {
     if (yes || no) c.appendChild(row);
     return c;
   }
-  function renderHome() { // -> true if a card took the place of the welcome-back notice
-    var w = $("home-week"), box = $("home-card"), weeks = activeWeeks();
+  function renderHome() { // -> true if a card is showing, so the welcome-back notice stays hidden (one message at a time)
+    var w = $("home-week"), box = $("home-card"), weeks = activeWeeks(), dl = dayLine();
     w.innerHTML = ""; w.appendChild(el("b", null, weekText())); if (weeks) w.appendChild(el("span", { class: "hint" }, " · " + weeks + (weeks === 1 ? " week" : " weeks") + " active"));
+    var dd = el("div", { class: "hint" }, dl ? dl + " " : "");
+    var pick = el("button", { type: "button", class: "linkbtn" }, dl ? "Change" : "Pick your days");
+    pick.addEventListener("click", function () { app.show("settings"); var c = $("days-card"); if (c && c.scrollIntoView) c.scrollIntoView(); });
+    dd.appendChild(pick); w.appendChild(dd);
     box.innerHTML = "";
     if (app.setup.pregnant()) box.appendChild(el("p", { class: "notice" }, app.setup.pregNote));
-    if (state.easyAfter) { box.appendChild(card(E.text.after)); state.easyAfter = false; app.save(); return false; }
-    if (easyOn()) { box.appendChild(card(E.text.during + " " + state.easy.left + (state.easy.left === 1 ? " workout" : " workouts") + " to go.", null, ["Stop the easier week", function () { state.easy = null; state.easyEndedAt = new Date().toISOString(); app.save(); app.show("home"); }], "easy")); return false; }
+    if (state.easyAfter) { box.appendChild(card(E.text.after)); state.easyAfter = false; app.save(); return true; }
+    if (easyOn()) { box.appendChild(card(E.text.during + " " + state.easy.left + (state.easy.left === 1 ? " workout" : " workouts") + " to go.", null, ["Stop the easier week", function () { state.easy = null; state.easyEndedAt = new Date().toISOString(); app.save(); app.show("home"); }], "easy")); return true; }
     if (comebackDue()) {
       var h = state.history[0];
       box.appendChild(card(gapDays() >= LIGHTER_DAYS ? "Welcome back. We'll start a little lighter today." : "Good to see you. Want a 30-minute session today?",
@@ -78,7 +173,7 @@ window.SF_EXTRAS = function (app) {
     if (o) box.appendChild(card(o === "signs" ? (app.CHAT.texts && app.CHAT.texts.easier_offer) || E.text.offer : E.text.offer_six_weeks,
       [E.text.yes, function () { state.easy = { left: E.workouts, at: new Date().toISOString() }; state.easySkipAt = null; app.save(); app.show("home"); }],
       [E.text.no, function () { state.easySkipAt = new Date().toISOString(); app.save(); app.show("home"); }]));
-    return false;
+    return !!o;
   }
 
   /* ---------- "How your plan works" (Programmer, 23 Dec) ---------- */
@@ -118,5 +213,5 @@ window.SF_EXTRAS = function (app) {
     r.readAsText(f);
   });
 
-  return { renderHome: renderHome, planCard: planCard, easyOn: easyOn, logged: logged, weekCount: thisWeek, activeWeeks: activeWeeks, ctx: ctx, offer: offer, comebackDue: comebackDue };
+  return { renderHome: renderHome, renderBests: renderBests, renderDays: renderDays, icsText: icsText, bestOf: bestOf, planCard: planCard, easyOn: easyOn, logged: logged, weekCount: thisWeek, activeWeeks: activeWeeks, ctx: ctx, offer: offer, comebackDue: comebackDue };
 };

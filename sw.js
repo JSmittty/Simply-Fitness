@@ -1,5 +1,5 @@
 /* Simply Fitness service worker: network first, cached copy when offline. */
-const VERSION = "9"; // must match ?v= in index.html
+const VERSION = "10"; // must match ?v= in index.html
 const CACHE = "simply-fitness-v" + VERSION;
 const FILES = ["./", "index.html", "css/style.css?v=" + VERSION, "js/app.js?v=" + VERSION,
   "data/workouts.js?v=" + VERSION, "data/library-v0.3.js?v=" + VERSION, "data/library-v0.4.js?v=" + VERSION, "data/library-gym-v0.1.js?v=" + VERSION,

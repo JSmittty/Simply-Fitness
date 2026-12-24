@@ -235,7 +235,7 @@
   }
   function renderHome() {
     var carded = extras.renderHome(); // weekly count, then the comeback or Easier week card
-    $("home-notice").hidden = !state.notice || (carded && state.notice.indexOf("Welcome back") === 0); $("home-notice").textContent = state.notice;
+    $("home-notice").hidden = !state.notice || (carded && state.notice.indexOf("Welcome back") === 0); // one message at a time (Researcher 21 Dec) $("home-notice").textContent = state.notice;
     renderCheck($("home-check")); // a "don't start" message goes above the options, the everyday tip below them
     var ch = document.querySelector(".choices"); ch.parentNode.insertBefore($("home-check"), screenedOk() ? ch.nextSibling : $("home-notice"));
     custom.renderHome();
@@ -488,7 +488,7 @@
   CHAT.stop_if.items.forEach(function (s) { $("stop-list").appendChild(el("li", null, s)); });
   $("pl-pause").addEventListener("click", function () { setPaused(!P.paused); });
   $("ov-resume").addEventListener("click", function () { if (overlay) overlay.resume(); });
-  $("ov-end").addEventListener("click", function () { if (!overlay) return; var wrong = overlay.wrong; overlay.end(); if (wrong) { state.lastStopAt = new Date().toISOString(); $("done-stop").textContent = state.notice = CHAT.after_stop; $("done-stop").hidden = false; save(); } });
+  $("ov-end").addEventListener("click", function () { if (!overlay) return; var wrong = overlay.wrong; overlay.end(); if (wrong) { state.lastStopAt = new Date().toISOString(); $("done-stop").textContent = state.notice = CHAT.after_stop; $("done-stop").hidden = false; $("done-best").hidden = true; save(); } });
   $("pl-wrong").addEventListener("click", function () { setPaused(true, false); });
   $("pl-howto").addEventListener("click", function () {
     var fb = focusBase(); if (!fb) return;
@@ -528,6 +528,7 @@
   function showDone(entry, title, sub) {
     doneEntry = entry; $("done-title").textContent = title; $("done-sub").textContent = sub + (entry && entry.back ? " You came back. That's the part that counts." : "");
     $("done-msg").textContent = ""; $("done-home").hidden = true; $("done-stop").hidden = true; $("done-next").innerHTML = "";
+    $("done-best").hidden = !(entry && entry.bests && entry.bests.length); $("done-best").textContent = entry && entry.bests ? "New best: " + entry.bests.join(" · ") + "." : "";
     Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) { b.setAttribute("aria-pressed", "false"); b.disabled = false; });
     beep(1320, 400); buzz([100, 80, 100]);
     show("done");
@@ -544,6 +545,8 @@
         var ch = custom.afterRating(doneEntry); if (ch) msg += " " + ch;
       } else if (r === "easy") {
         msg = doneEntry && doneEntry.easy ? "Noted. Easier-week workouts don't move your step." : doneEntry && doneEntry.completed ? tryStepUp() : "Noted. Only finished workouts count toward moving up.";
+      } else if (r === "hard" && doneEntry && doneEntry.easy) {
+        msg = "Got it. Easier-week workouts don't change your step. Rest longer and pause whenever you need to."; // nothing resets (Programmer, easier-week-v1)
       } else if (r === "hard") {
         var from = rawStep(); setStep(from - PROG.down_after_hard);
         msg = from > 1 ? "Got it. Next time is step " + state.step + ": " + stepText(state.step) + "." : "You're on the easiest step. Pause whenever you need to; that's fine.";
@@ -567,6 +570,7 @@
     $("st-step").textContent = stepText(state.step);
     var bar = $("step-bar"); bar.innerHTML = "";
     STEPS.forEach(function (x) { bar.appendChild(el("i", { class: x.step <= state.step ? "on" : "" })); });
+    extras.renderBests();
     var ul = $("history"); ul.innerHTML = "";
     if (!h.length) { ul.appendChild(el("li", null, "No workouts yet. Your history will show up here.")); return; }
     h.slice(0, 50).forEach(function (e) {

@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css?v=9">
+<link rel="stylesheet" href="css/style.css?v=10">
 </head>
 <body>
 <header class="top">
@@ -65,6 +65,16 @@
         <button data-track="bw">No, bodyweight only</button>
       </div>
       <div id="set-gymbox"><div data-equip></div></div>
+    </div>
+    <div class="card" id="days-card">
+      <h3>Your workout days</h3>
+      <p class="hint">Training on the same days each week helps the habit stick. Two days with a rest day between works well, like Mon and Thu.</p>
+      <div class="days" id="days-pick" role="group" aria-label="Workout days"></div>
+      <label class="field">Time<input id="days-time" type="time" value="18:00"></label>
+      <label class="check"><input id="days-alarm" type="checkbox"><span>Also remind me 30 minutes before</span></label>
+      <button id="days-ics" class="btn small">Add to my calendar</button>
+      <p class="hint">This downloads a calendar file with a repeating event. Open it and your phone's calendar does the reminding. Nothing is sent anywhere.</p>
+      <p id="days-msg" class="hint" role="status"></p>
     </div>
     <div class="card">
       <h3>Health check</h3>
@@ -258,6 +268,7 @@
       <button class="btn" data-rate="right">Just right</button>
       <button class="btn" data-rate="hard">Too hard</button>
     </div>
+    <p id="done-best" class="best" hidden></p>
     <p id="done-msg" class="hint"></p>
     <div id="done-next"></div>
     <button id="done-home" class="btn primary" hidden>Done</button>
@@ -278,6 +289,11 @@
       <div class="hint">Move up: finish 2 workouts in a row rated Easy within a week. Aim for 2 or 3 workouts a week, with a rest day between.</div>
       <button id="pr-how" class="btn small">How your plan works</button>
     </div>
+    <details id="best-box" class="card best-box">
+      <summary><b>Your best sets</b> <span class="hint" id="best-count"></span></summary>
+      <p class="hint">From Build your own: your heaviest set for weighted moves, most reps for bodyweight moves, longest hold for timed moves.</p>
+      <ul id="best-list" class="history"></ul>
+    </details>
     <ul id="history" class="history"></ul>
   </section>
 
@@ -320,24 +336,24 @@
 </nav>
 
 <!-- Bump ?v= here and VERSION in sw.js together, so phones never mix old and new files. -->
-<script src="data/workouts.js?v=9"></script>
-<script src="data/library-v0.3.js?v=9"></script>
-<script src="data/library-v0.4.js?v=9"></script>
-<script src="data/library-gym-v0.1.js?v=9"></script>
-<script src="data/workouts-gym-v0.1.js?v=9"></script>
-<script src="data/plan-v0.2.js?v=9"></script>
-<script src="data/goals-v1.js?v=9"></script>
-<script src="data/goals-v1.1.js?v=9"></script>
-<script src="data/easier-week-v1.js?v=9"></script>
-<script src="data/demos-v0.1.js?v=9"></script>
-<script src="data/privacy-v1.js?v=9"></script>
-<script src="data/chat.js?v=9"></script>
-<script src="data/chat-v1.1.js?v=9"></script>
-<script src="data/chat-v1.2.js?v=9"></script>
-<script src="js/howto.js?v=9"></script>
-<script src="js/setup.js?v=9"></script>
-<script src="js/custom.js?v=9"></script>
-<script src="js/extras.js?v=9"></script>
-<script src="js/app.js?v=9"></script>
+<script src="data/workouts.js?v=10"></script>
+<script src="data/library-v0.3.js?v=10"></script>
+<script src="data/library-v0.4.js?v=10"></script>
+<script src="data/library-gym-v0.1.js?v=10"></script>
+<script src="data/workouts-gym-v0.1.js?v=10"></script>
+<script src="data/plan-v0.2.js?v=10"></script>
+<script src="data/goals-v1.js?v=10"></script>
+<script src="data/goals-v1.1.js?v=10"></script>
+<script src="data/easier-week-v1.js?v=10"></script>
+<script src="data/demos-v0.1.js?v=10"></script>
+<script src="data/privacy-v1.js?v=10"></script>
+<script src="data/chat.js?v=10"></script>
+<script src="data/chat-v1.1.js?v=10"></script>
+<script src="data/chat-v1.2.js?v=10"></script>
+<script src="js/howto.js?v=10"></script>
+<script src="js/setup.js?v=10"></script>
+<script src="js/custom.js?v=10"></script>
+<script src="js/extras.js?v=10"></script>
+<script src="js/app.js?v=10"></script>
 </body>
 </html>

@@ -248,3 +248,10 @@ body.in-player, body.in-safety { padding-bottom: 0; }
 #pr-how { margin-top: 10px; }
 .stats { grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .stats b { font-size: 1.5rem; }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 10px 0; }
+.days button { min-height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--text); font-size: .85rem; }
+.days button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.linkbtn { background: none; border: 0; padding: 0 2px; color: var(--accent-text); text-decoration: underline; font: inherit; cursor: pointer; min-height: 32px; }
+.best { color: var(--accent-text); font-weight: 700; }
+.best-box summary { cursor: pointer; min-height: 32px; }
+.best-box .history { margin-top: 8px; padding-left: 0; }
