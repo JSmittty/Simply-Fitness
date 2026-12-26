@@ -235,7 +235,8 @@
   }
   function renderHome() {
     var carded = extras.renderHome(); // weekly count, then the comeback or Easier week card
-    $("home-notice").hidden = !state.notice || (carded && state.notice.indexOf("Welcome back") === 0); // one message at a time (Researcher 21 Dec) $("home-notice").textContent = state.notice;
+    $("home-notice").hidden = !state.notice || (carded && state.notice.indexOf("Welcome back") === 0); // one message at a time (Researcher 21 Dec)
+    $("home-notice").textContent = state.notice || ""; // was stuck inside the comment above, so notices showed as an empty box
     renderCheck($("home-check")); // a "don't start" message goes above the options, the everyday tip below them
     var ch = document.querySelector(".choices"); ch.parentNode.insertBefore($("home-check"), screenedOk() ? ch.nextSibling : $("home-notice"));
     custom.renderHome();
@@ -528,15 +529,22 @@
   function showDone(entry, title, sub) {
     doneEntry = entry; $("done-title").textContent = title; $("done-sub").textContent = sub + (entry && entry.back ? " You came back. That's the part that counts." : "");
     $("done-msg").textContent = ""; $("done-home").hidden = true; $("done-stop").hidden = true; $("done-next").innerHTML = "";
-    $("done-best").hidden = !(entry && entry.bests && entry.bests.length); $("done-best").textContent = entry && entry.bests ? "New best: " + entry.bests.join(" · ") + "." : "";
+    showBest(entry);
     Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) { b.setAttribute("aria-pressed", "false"); b.disabled = false; });
     beep(1320, 400); buzz([100, 80, 100]);
     show("done");
+  }
+  function showBest(entry) { // "New best" plus the Chat & Safety suffix (24 Dec)
+    var box = $("done-best"), has = !!(entry && entry.bests && entry.bests.length); box.hidden = !has; box.innerHTML = "";
+    if (!has) return;
+    box.appendChild(document.createTextNode("New best: " + entry.bests.join(" · ") + "."));
+    var suf = (CHAT.texts || {}).new_best_suffix; if (suf) box.appendChild(el("small", null, suf));
   }
   Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (b) {
     b.addEventListener("click", function () {
       var r = b.dataset.rate, msg;
       if (doneEntry) doneEntry.rating = r;
+      if (doneEntry && r === "hard" && doneEntry.bests) { delete doneEntry.bests; showBest(null); } // no New best after Too hard (C.texts.rules.new_best)
       if (doneEntry && doneEntry.kind === "custom" && doneEntry.easy) {
         msg = r === "hard" ? "Got it. Keep the weight the same, rest longer, and stop sooner if you need to." : "Noted. Easier-week workouts keep your targets where they were.";
       } else if (doneEntry && doneEntry.kind === "custom") {
@@ -563,7 +571,8 @@
     var h = state.history, now = new Date();
     var monday = new Date(now); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     $("st-total").textContent = h.length;
-    $("st-week").textContent = h.filter(function (e) { return new Date(e.date) >= monday; }).length;
+    var wkN = h.filter(function (e) { return new Date(e.date) >= monday; }).length; // never show a zero (Researcher 21 Dec)
+    $("st-week").textContent = wkN || "Aim 2"; $("st-week").nextElementSibling.textContent = wkN ? "this week" : "workouts this week";
     $("st-weeks").textContent = extras.activeWeeks();
     $("st-min").textContent = h.reduce(function (a, e) { return a + (e.minutes || 0); }, 0);
     $("st-level").textContent = "Step " + state.step + " of " + STEPS.length;
@@ -634,7 +643,7 @@
   });
 
   /* ---------- how-to viewer and custom workouts ---------- */
-  var app = { DATA: DATA, EX: EX, CHAT: CHAT, SPEED: SPEED, state: state, save: save, $: $, el: el, fmt: fmt, show: show, beep: beep, buzz: buzz, keepAwake: keepAwake,
+  var app = { DATA: DATA, EX: EX, CHAT: CHAT, SPEED: SPEED, state: state, save: save, defaults: defaults, $: $, el: el, fmt: fmt, show: show, beep: beep, buzz: buzz, keepAwake: keepAwake,
     screenedOk: screenedOk, askHealthCheck: function () { renderSafety(); show("safety"); }, resolve: resolve, step: function () { return activeStep(); }, level: level,
     moderateOnly: function () { return maxLevel() !== "harder"; }, harderUnlocked: function () { return maxLevel() === "harder" && stepInfo(state.step).level === "harder"; }, harderStep: stepOf("harder"),
     somethingWrong: function () { if (current === "player" && P) $("pl-wrong").click(); else if (current === "custom") $("c-wrong").click(); else howTo.stopList(); },

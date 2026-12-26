@@ -41,7 +41,11 @@ window.SF_EXTRAS = function (app) {
     });
     $("days-time").value = state.dayTime || "18:00"; $("days-alarm").checked = !!state.dayAlarm;
     var back = d.some(function (i) { return d.indexOf((i + 1) % 7) >= 0; });
-    $("days-msg").textContent = !d.length ? "No days picked yet." : d.length === 1 ? "One day picked. Two a week is the goal for the first month." : back ? "Some of your days are back to back. A rest day between workouts helps you recover." : "";
+    var T = app.CHAT.texts || {};
+    $("days-msg").textContent = !d.length ? "No days picked yet." : d.length === 1 ? "One day picked. Two a week is the goal for the first month."
+      : d.length >= 5 ? T.days_many || "That's a lot of days for your first month. 2 or 3 with a rest day between is plenty; extra days can be a walk." // Chat & Safety 24 Dec
+      : (d.length === 4 ? "With 4 days, an upper/lower split keeps each muscle at about two days a week. Full-body still works. " : "") // Researcher 25 Dec
+        + (back ? "Some of your days are back to back. A rest day between workouts helps you recover." : "");
     $("days-ics").disabled = !d.length;
   }
   function pad(n) { return (n < 10 ? "0" : "") + n; }
@@ -105,9 +109,17 @@ window.SF_EXTRAS = function (app) {
       li.appendChild(left); li.appendChild(el("b", null, bestText(id, b[id]))); ul.appendChild(li);
     });
   }
+  /* Chat & Safety 24 Dec (C.texts.rules.new_best): holds count up to 60 s (120 s each-side), reps up to 20,
+     and no New best for an Easier-week workout or one rated Too hard (that rating clears it on the done screen). */
+  function withinCap(s) {
+    var x = app.EX[s.id]; if (!x) return false;
+    if (s.time_s != null && s.reps == null) return s.time_s <= (x.sides === "switch" ? 120 : 60);
+    return s.reps == null || s.reps <= 20;
+  }
   function newBests(entry) { // moves done before that beat their old best (a first try isn't a "best")
-    if (entry.kind !== "custom") return [];
-    var old = bestOf(state.history.filter(function (e) { return e !== entry; })), now = bestOf([entry]);
+    if (entry.kind !== "custom" || entry.easy) return [];
+    var capped = { kind: "custom", date: entry.date, sets: (entry.sets || []).filter(withinCap) };
+    var old = bestOf(state.history.filter(function (e) { return e !== entry; })), now = bestOf([capped]);
     return Object.keys(now).filter(function (id) { return old[id] && !!old[id].time === !!now[id].time && better(now[id], old[id]); })
       .map(function (id) { return app.EX[id].name + " " + bestText(id, now[id]); });
   }
@@ -182,6 +194,7 @@ window.SF_EXTRAS = function (app) {
     box.hidden = false; box.appendChild(el("h3", null, H.title));
     var ul = el("ul"); H.lines.forEach(function (l) { ul.appendChild(el("li", null, l)); });
     if (app.moderateOnly()) ul.appendChild(el("li", null, H.moderate_line));
+    var safety = (app.CHAT.texts || {}).plan_safety_line; if (safety) ul.appendChild(el("li", { class: "plan-safety" }, safety)); // Chat & Safety 24 Dec: line 8
     box.appendChild(ul); box.appendChild(el("p", { class: "hint" }, H.source));
     return box;
   }
@@ -205,8 +218,13 @@ window.SF_EXTRAS = function (app) {
       var b; try { b = JSON.parse(r.result); } catch (e) { b = null; }
       if (!b || b.app !== MARK || !b.state || typeof b.state !== "object" || !Array.isArray(b.state.history) || !Array.isArray(b.state.saved)) { $("bk-msg").textContent = "That isn't a Simply Fitness backup file."; return; }
       if (!window.confirm("Replace what's on this phone with the backup from " + new Date(b.at).toLocaleDateString() + "? (" + b.state.saved.length + " saved workouts, " + b.state.history.length + " history entries)")) return;
+      /* Chat & Safety 24 Dec (C.texts.rules.restore): keep this phone's health check, so an old backup can't undo a block.
+         If this phone has no health check, none comes from the file either, and the check is asked before any workout. */
+      var KEEP = ["screened", "screenAnswers", "screenedAt", "screenVersion", "screenResult", "pregnant", "pregAsked"] /* + screenResult: it holds the block itself */, mine = {}, base = app.defaults();
+      KEEP.forEach(function (k) { mine[k] = state.hasOwnProperty(k) ? state[k] : base[k]; });
       Object.keys(state).forEach(function (k) { delete state[k]; });
-      Object.assign(state, b.state); state.session = null;
+      Object.assign(state, b.state, mine); state.session = null;
+      state.notice = mine.screened ? ((app.CHAT.texts || {}).restore_keep_check || "Your health check answers on this phone were kept.") : "";
       if (!app.save()) { $("bk-msg").textContent = "Couldn't save. Your browser may be in private mode or out of space."; return; }
       location.reload();
     };

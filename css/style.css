@@ -255,3 +255,7 @@ body.in-player, body.in-safety { padding-bottom: 0; }
 .best { color: var(--accent-text); font-weight: 700; }
 .best-box summary { cursor: pointer; min-height: 32px; }
 .best-box .history { margin-top: 8px; padding-left: 0; }
+.weekly { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line, rgba(255,255,255,.12)); }
+.weekly ul { margin: 6px 0 4px; padding-left: 18px; }
+.weekly li { margin: 4px 0; }
+.best small { display: block; font-weight: normal; opacity: .85; margin-top: 4px; }

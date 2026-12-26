@@ -131,6 +131,58 @@ window.SF_CUSTOM = function (app) {
     return out;
   }
 
+  /* ---------- weekly sets per muscle, for "I'll set my own" (Researcher 24 + 25 Dec; Programmer's helpers-v1) ----------
+     Mon–Sun, working sets only (warm-ups aren't logged; Easier-week sets don't count). Main group 1, each helper ½. Nudges only, never blocks. */
+  var WS = GOALS.weekly_sets || { hypertrophy: { start: [4, 6], aim: 10, nudge_above: 20 }, strength: { start: [4, 6], aim: [5, 9], nudge_above: 10 }, start_weeks: 4 };
+  var WR = app.DATA.weekly_count_rules || { helper_weight: 0.5, skip_primary: ["cardio", "mobility"], main_lift_type: "compound" };
+  function mondayMs() { var d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); }
+  function dayKey(ms) { var d = new Date(ms); return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate(); }
+  function addTo(per, k, n, day) { var p = per[k] || (per[k] = { n: 0, days: {} }); p.n += n; p.days[day] = 1; }
+  function addWeeklySets(per, lifts, id, n, day) {
+    var x = EX[id]; if (!x || !x.muscle_groups || !x.muscle_groups.length) return;
+    var g = x.muscle_groups[0]; if (WR.skip_primary.indexOf(g) !== -1) return;
+    addTo(per, g, n, day);
+    (x.helpers || []).forEach(function (h) { addTo(per, h, n * WR.helper_weight, day); });
+    if (x.goal_type === WR.main_lift_type) addTo(lifts, id, n, day);
+  }
+  function weekSets(w) { // this week's logged sets plus this workout's planned sets ("next" = the day you do it)
+    var mon = mondayMs(), per = {}, lifts = {};
+    state.history.forEach(function (e) {
+      var ms = new Date(e.date).getTime();
+      if (e.kind !== "custom" || e.easy || ms < mon || !Array.isArray(e.sets)) return;
+      e.sets.forEach(function (x) { addWeeklySets(per, lifts, x.id, 1, dayKey(ms)); });
+    });
+    w.items.forEach(function (it) { addWeeklySets(per, lifts, it.id, it.sets, "next"); });
+    return { per: per, lifts: lifts };
+  }
+  function halves(n) { var f = Math.floor(n), h = n % 1 ? "½" : ""; return f ? f + h : h || "0"; }
+  function firstMonth() { // no Build your own workout older than 4 weeks yet
+    var old = Date.now() - WS.start_weeks * 7 * 864e5;
+    return !state.history.some(function (e) { return e.kind === "custom" && new Date(e.date).getTime() < old; });
+  }
+  var ONE_DAY = "Splitting these sets over two days works just as well and is easier to recover from.";
+  function weeklyLines(w) {
+    var ws = weekSets(w), out = [], early = firstMonth(), T = app.CHAT.texts || {};
+    var high = T.weekly_high || "That's a lot. Past about 20 sets a week, extra sets add little and leave you sorer. You could trim a few.";
+    function oneDay(p) { return p.n >= 6 && Object.keys(p.days).length === 1 ? " " + ONE_DAY : ""; }
+    if (w.goal === "strength") {
+      Object.keys(ws.lifts).forEach(function (id) {
+        var p = ws.lifts[id], n = p.n, S = WS.strength;
+        var m = n > S.nudge_above ? "That's a lot for one lift. " + S.aim[0] + "–" + S.aim[1] + " sets a week is plenty." : n <= 2 ? "Even 1–2 sets count. Add a set if you have time."
+          : early ? "A good start is " + S.start[0] + "–" + S.start[1] + " a week for your first month." : "Strength: " + S.aim[0] + "–" + S.aim[1] + " sets of each main lift a week, over 2 or more days.";
+        out.push(EX[id].name + " this week: " + halves(n) + (n === 1 ? " set. " : " sets. ") + m + oneDay(p));
+      });
+    }
+    B.groups.forEach(function (g) {
+      var p = ws.per[g[0]]; if (!p || !p.n) return; // only muscles trained: never a zero
+      var n = p.n, H = WS.hypertrophy, m;
+      if (w.goal === "strength") { if (n <= H.nudge_above) return; m = high; } // Strength counts per lift; per muscle only the high nudge
+      else m = n > H.nudge_above ? high : n <= 2 ? "Even 1–2 sets count. Add a set if you have time." : early ? "A good start is " + H.start[0] + "–" + H.start[1] + " a week for your first month." : "Muscle size: about " + H.aim + " a week, over 2 workouts.";
+      out.push(g[1] + " this week: " + halves(n) + (n === 1 ? " set. " : " sets. ") + m + (w.goal === "strength" ? "" : oneDay(p)));
+    });
+    return out;
+  }
+
   /* ---------- draft and saved workouts ---------- */
   function blank() { return { id: null, name: "", warm: true, cool: true, items: [], dirty: false }; }
   function draft() { return state.draft || (state.draft = blank()); }
@@ -221,6 +273,16 @@ window.SF_CUSTOM = function (app) {
     box.appendChild(el("p", { class: "hint" }, d.auto ? "Your first " + G.learning.sessions + " sessions of each move use " + G.learning.sets + " sets. After each workout, the app adjusts your reps and tells you what changed and why." : "Your numbers, with the goal's recommendation next to each move."));
     var done = state.history.filter(function (e) { return e.kind === "custom" && e.goal === "strength"; }).length;
     if (d.goal === "strength" && SU.gym() && done < G.learning.sessions) box.appendChild(el("p", { class: "notice" }, GOALS.text.learning_warn));
+    if (!d.auto && d.items.length) {
+      var lines = weeklyLines(d);
+      if (lines.length) {
+        var wk = el("div", { class: "weekly", id: "b-weekly" });
+        wk.appendChild(el("b", null, "Your week (Mon–Sun), with this workout"));
+        var ul = el("ul"); lines.forEach(function (l) { ul.appendChild(el("li", null, l)); }); wk.appendChild(ul);
+        wk.appendChild(el("p", { class: "hint" }, "Working sets only. A helper muscle counts half a set (a push-up counts 1 for chest and ½ for shoulders)."));
+        box.appendChild(wk);
+      }
+    }
   }
   function renderBuilder(focus) {
     var d = draft(), s = safe(d), note = changedText(s);
@@ -747,5 +809,5 @@ window.SF_CUSTOM = function (app) {
 
   document.addEventListener("visibilitychange", function () { if (S) { tick(); if (S) persist(); } });
   return { views: { mine: renderMine, builder: function () { renderBuilder(); }, library: renderLibrary }, renderHome: renderHome, historyItem: historyItem,
-    running: function () { return !!S && !S.paused; }, session: function () { return S; }, estimate: estimate, nudges: nudges, safe: safe, afterRating: afterRating, plan: plan, applyPlan: applyPlan };
+    running: function () { return !!S && !S.paused; }, session: function () { return S; }, estimate: estimate, nudges: nudges, weeklyLines: weeklyLines, weekSets: weekSets, safe: safe, afterRating: afterRating, plan: plan, applyPlan: applyPlan };
 };

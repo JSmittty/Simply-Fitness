@@ -50,7 +50,7 @@
     if (g === "cardio" || g === "mobility") return "none";
     if (x.defaults.mode !== "reps") return "timed";
     if (g === "core") return "core";
-    return SMALL.indexOf(id) >= 0 ? "small" : "compound";
+    return SMALL.indexOf(id) >= 0 || x.isolation ? "small" : "compound";
   }
   G.type = type;
 
@@ -60,7 +60,7 @@
     var t = type(id), x = X[id];
     x.goal_type = t;
     if (t === "small" || t === "core") x.goal_defaults = { strength: SMALL_STRENGTH };
-    if (t === "compound" || t === "small" || t === "core") x.load_step = LOWER[x.muscle_groups[0]] ? "lower" : "upper";
+    if (t === "compound" || t === "small" || t === "core") x.load_step = x.load_step || (LOWER[x.muscle_groups[0]] ? "lower" : "upper");
   });
   /* Captain's chair (Researcher, 18 Dec reply): Harder, knees bent, back on the pad, no swinging, 2 × 6–10 under every goal. */
   if (X.knee_raise_chair) {
@@ -73,7 +73,8 @@
   G.load_steps = { // smallest suggested step (Researcher: ACSM 2009; NASM 2–5% upper, 5–10% lower)
     machine: "one pin",
     upper: { lb: "2.5–5 lb", kg: "1–2.5 kg" },
-    lower: { lb: "5–10 lb", kg: "2.5–5 kg" }
+    lower: { lb: "5–10 lb", kg: "2.5–5 kg" },
+    kettlebell: { lb: "one kettlebell size (usually 8–9 lb)", kg: "one kettlebell size (usually 4 kg)" }
   };
   G.bodyweight_ladder = [ // each step resets reps to the bottom of the range
     { id: "reps", text: "Add a rep each time, up to the top of the range." },
@@ -131,7 +132,7 @@
     var usual = x.defaults.reps || d.start_reps;
     d.start_reps = Math.max(d.rep_range[0], Math.min(d.start_reps, d.rep_range[1], Math.max(usual, d.rep_range[0])));
     var key = id === "knee_raise_chair" ? "chair" : !loaded && goal === "hypertrophy" ? "bw.hypertrophy" : t === "core" ? "core." + goal : t === "small" ? "small." + goal : (loaded ? "gym." : "bw.") + goal;
-    d.rec = G.text.rec[key];
+    d.rec = x.goal_rec || G.text.rec[key];
     if (!loaded && goal === "strength" && t === "compound" && !x.harder) d.note = "No harder version: Strength tops out at " + d.rep_range[1] + " reps with a 3-second lowering.";
     return d;
   };
