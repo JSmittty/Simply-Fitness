@@ -18,9 +18,11 @@ window.SF_EXTRAS = function (app) {
   function comebackDue() { var h = state.history[0]; return !!h && gapDays() >= BACK_DAYS && state.comebackSkip !== h.date && app.screenedOk() && !lastStopped(); }
 
   /* ---------- weekly count (never a zero, never "streak lost") ---------- */
+  /* Workouts a week: what the weekly review set (state.weekGoal), else the number of picked days, else 2. */
+  function goal() { var g = Number(state.weekGoal); return g >= 1 && g <= 7 ? g : days().length || TARGET; }
   function weekText() {
-    var n = thisWeek();
-    return n >= TARGET ? "Week done. Anything more is a bonus." : n ? n + " of " + TARGET + " this week" : "Aim for " + TARGET + " workouts this week.";
+    var n = thisWeek(), g = goal();
+    return n >= g ? "Week done. Anything more is a bonus." : n ? n + " of " + g + " this week" : "Aim for " + g + (g === 1 ? " workout" : " workouts") + " this week.";
   }
 
   /* ---------- workout days + "Add to my calendar" (Researcher 21 Dec: same days each week; reminders optional, off by default) ---------- */
@@ -30,13 +32,13 @@ window.SF_EXTRAS = function (app) {
   function doneToday() { var d = new Date(); d.setHours(0, 0, 0, 0); return state.history.some(function (e) { return t(e) >= d.getTime(); }); }
   function dayLine() {
     var d = days(); if (!d.length) return null;
-    return "Your days: " + d.map(function (i) { return DAYS[i]; }).join(", ") + "." + (d.indexOf(todayIdx()) >= 0 && !doneToday() && thisWeek() < TARGET ? " Today's one of them." : "");
+    return "Your days: " + d.map(function (i) { return DAYS[i]; }).join(", ") + "." + (d.indexOf(todayIdx()) >= 0 && !doneToday() && thisWeek() < goal() ? " Today's one of them." : "");
   }
   function renderDays() {
     var box = $("days-pick"), d = days(); box.innerHTML = "";
     DAYS.forEach(function (name, i) {
       var b = el("button", { type: "button", "aria-pressed": d.indexOf(i) >= 0 ? "true" : "false" }, name);
-      b.addEventListener("click", function () { var x = days(), k = x.indexOf(i); if (k >= 0) x.splice(k, 1); else x.push(i); state.days = x; app.save(); renderDays(); });
+      b.addEventListener("click", function () { var x = days(), k = x.indexOf(i); if (k >= 0) x.splice(k, 1); else x.push(i); state.days = x; state.weekGoal = null; app.save(); renderDays(); }); // new days: the goal follows them again
       box.appendChild(b);
     });
     $("days-time").value = state.dayTime || "18:00"; $("days-alarm").checked = !!state.dayAlarm;
@@ -133,6 +135,7 @@ window.SF_EXTRAS = function (app) {
       if ((c.changes || []).some(function (x) { return x.up; })) break; noHit++;
     }
     var since = Math.max(first ? t(first) : 0, state.easyEndedAt ? new Date(state.easyEndedAt).getTime() : 0);
+    if (D.first_weeks && app.firstWeeks()) { tooHard = 0; noHit = 0; } // first 2 weeks: each Too hard already steps down (D.first_weeks.easier_week_skip); very sore still counts
     return { health_blocked: !app.screenedOk(), last_stopped: lastStopped(), comeback_due: comebackDue(), active: easyOn(),
       too_hard_in_a_row: tooHard, very_sore_last_7_days: (state.soreDates || []).filter(function (d) { return Date.now() - new Date(d).getTime() < E.signs.very_sore_within_days * DAY; }).length,
       no_hit_in_a_row: noHit, active_weeks_since: activeWeeks(since), weeks_since_start: first ? Math.floor((Date.now() - t(first)) / (7 * DAY)) : 0 };
@@ -175,6 +178,7 @@ window.SF_EXTRAS = function (app) {
     if (app.setup.pregnant()) box.appendChild(el("p", { class: "notice" }, app.setup.pregNote));
     if (state.easyAfter) { box.appendChild(card(E.text.after)); state.easyAfter = false; app.save(); return true; }
     if (easyOn()) { box.appendChild(card(E.text.during + " " + state.easy.left + (state.easy.left === 1 ? " workout" : " workouts") + " to go.", null, ["Stop the easier week", function () { state.easy = null; state.easyEndedAt = new Date().toISOString(); app.save(); app.show("home"); }], "easy")); return true; }
+    if (reviewDue()) { box.appendChild(reviewCard()); return true; } // before the comeback card: "New week, fresh start" covers it (one card at a time)
     if (comebackDue()) {
       var h = state.history[0];
       box.appendChild(card(gapDays() >= LIGHTER_DAYS ? "Welcome back. We'll start a little lighter today." : "Good to see you. Want a 30-minute session today?",
@@ -188,12 +192,40 @@ window.SF_EXTRAS = function (app) {
     return !!o;
   }
 
+  /* ---------- weekly review card (Researcher 28 Dec: logging plus a goal review; Michie 2009, Silva 2018) ----------
+     First open of a new week (Mon–Sun), only with workout days picked and at least one week of use. Not after a health-check block,
+     a "Something feels wrong" stop, or in an Easier week. Never shows "0 of 2". Once a week; any button closes it. */
+  function lastWeekCount() { var m = monday(Date.now()), p = m - 7 * DAY; return state.history.filter(function (e) { return t(e) >= p && t(e) < m; }).length; }
+  function reviewDue() {
+    var m = monday(Date.now()), first = state.history[state.history.length - 1];
+    if (!days().length || !first || t(first) >= m || state.reviewWeek === m) return false;
+    return app.screenedOk() && !lastStopped() && !easyOn();
+  }
+  function dayNames() { var d = days().map(function (i) { return DAYS[i]; }); return d.length > 1 ? d.slice(0, -1).join(", ") + " and " + d[d.length - 1] : d[0]; }
+  function reviewCard() {
+    var m = monday(Date.now()), n = lastWeekCount(), g = goal(), c = el("div", { class: "card review" }), row = el("div", { class: "three" });
+    function close(f) { return function () { state.reviewWeek = m; if (comebackDue()) state.comebackSkip = state.history[0].date; if (f) f(); app.save(); app.show("home"); }; }
+    function b(label, f, primary) { var x = el("button", { type: "button", class: "btn " + (primary ? "primary" : "") }, label); x.addEventListener("click", close(f)); row.appendChild(x); }
+    function toDays() { setTimeout(function () { app.show("settings"); var k = $("days-card"); if (k && k.scrollIntoView) k.scrollIntoView(); }, 0); }
+    if (n >= g) { c.appendChild(el("p", null, "Last week: " + n + " of " + g + (g === 1 ? " workout" : " workouts") + ". Nice and steady. This week: " + dayNames() + ".")); b("Keep my plan", null, true); }
+    else if (n) {
+      c.appendChild(el("p", null, "Last week: " + n + " of " + g + " workouts. Every workout counts. Want to keep " + g + " this week, or set " + n + " for now?"));
+      b("Keep " + g, null, true); b("Set " + n + " for now", function () { state.weekGoal = n; }); b("Change my days", toDays);
+    } else {
+      c.appendChild(el("p", null, "New week, fresh start. What would fit this week?"));
+      b("Keep my days", null, true); b("Just 1 workout", function () { state.weekGoal = 1; }); b("A 30-minute one", function () { setTimeout(function () { app.openGuided(30); }, 0); });
+    }
+    c.appendChild(row);
+    return c;
+  }
+
   /* ---------- "How your plan works" (Programmer, 23 Dec) ---------- */
   function planCard(box) {
     var H = PLAN.how_it_works; box.innerHTML = ""; if (!H) { box.hidden = true; return box; }
     box.hidden = false; box.appendChild(el("h3", null, H.title));
     var ul = el("ul"); H.lines.forEach(function (l) { ul.appendChild(el("li", null, l)); });
     if (app.moderateOnly()) ul.appendChild(el("li", null, H.moderate_line));
+    if (D.workouts.some(function (w) { return w.variant === "B"; })) ul.appendChild(el("li", null, "Workouts take turns between Starter A and Starter B. Same step for both.")); // Programmer 26 Dec
     var safety = (app.CHAT.texts || {}).plan_safety_line; if (safety) ul.appendChild(el("li", { class: "plan-safety" }, safety)); // Chat & Safety 24 Dec: line 8
     box.appendChild(ul); box.appendChild(el("p", { class: "hint" }, H.source));
     return box;
@@ -231,5 +263,5 @@ window.SF_EXTRAS = function (app) {
     r.readAsText(f);
   });
 
-  return { renderHome: renderHome, renderBests: renderBests, renderDays: renderDays, icsText: icsText, bestOf: bestOf, planCard: planCard, easyOn: easyOn, logged: logged, weekCount: thisWeek, activeWeeks: activeWeeks, ctx: ctx, offer: offer, comebackDue: comebackDue };
+  return { goal: goal, reviewDue: reviewDue, lastWeekCount: lastWeekCount, renderHome: renderHome, renderBests: renderBests, renderDays: renderDays, icsText: icsText, bestOf: bestOf, planCard: planCard, easyOn: easyOn, logged: logged, weekCount: thisWeek, activeWeeks: activeWeeks, ctx: ctx, offer: offer, comebackDue: comebackDue };
 };

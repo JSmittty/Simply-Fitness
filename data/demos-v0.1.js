@@ -43,6 +43,7 @@
     "hip_hinge_reach", "slow_squat", "step_back_lunge_reach", "split_squat", "floor_w", "kneeling_plank",
     "chest_stretch", "hinge_1leg_chair", "calf_raise", "side_plank_knees", "step_touch", "punches",
     "step_jack", "knee_drive", "side_lunge", "chest_press", "rear_delt_machine", "ab_crunch_machine", "db_farmer_carry",
+    "pause_side_lunge", "db_side_lunge", "scap_pullup", // Programmer 27 Dec (library v0.5)
     { id: "walk_breathing", low: true }, { id: "bike", low: true }, { id: "treadmill_walk", low: true }
   ];
 })(window.SF_DATA);

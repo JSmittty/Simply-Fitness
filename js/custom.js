@@ -35,6 +35,8 @@ window.SF_CUSTOM = function (app) {
   function scheme(w, it) { var d = doseOf(w, it); return d && !d.timed ? d : null; } // moves counted in reps only
   function restText(r) { return r[1] >= 120 ? r[0] / 60 + "–" + r[1] / 60 + " min" : r[0] + "–" + r[1] + "s"; }
   function range(r) { return r[0] + "–" + r[1]; }
+  var FW = app.DATA.first_weeks;
+  function effortText(g) { return FW && app.firstWeeks() ? FW.text.effort : g.effort; } // Programmer 28 Dec: first 2 weeks, about 4 reps left
   function applyGoal(w) { // Pick for me: keep sets, and the rep target's range, in line with the goal. plan() moves the target inside it.
     if (!w.auto || !GOALS[w.goal]) return false;
     var before = JSON.stringify(w.items);
@@ -126,6 +128,11 @@ window.SF_CUSTOM = function (app) {
     if (manyReps.length) out.push("Over 20 reps is a lot for: " + manyReps.map(function (it) { return EX[it.id].name; }).join(", ") + ". 8 to 12 slow reps is a good target.");
     var recent = recentGroups(), again = Object.keys(per).filter(function (g) { return recent[g]; });
     if (again.length) out.push("You worked " + again.map(function (g) { return GROUP[g]; }).join(", ") + " in the last day or so. Give them about 48 hours before working them hard again.");
+    /* Builder frequency tip (Team Hub priority; Researcher 25 Dec, Schoenfeld 2019): weekly sets matter more than how they're split.
+       "I'll set my own" shows this inside the weekly box instead. */
+    if (!(w.goal && !w.auto)) Object.keys(per).forEach(function (g) { if (per[g] >= 6 && per[g] <= NO.sets_per_group) out.push(GROUP[g] + " has " + per[g] + " sets in this workout. " + oneDayTip()); });
+    if (pickedDays() >= 4) out.push("With " + pickedDays() + " workout days, an upper/lower split (upper body one day, legs and glutes the next) keeps each muscle at about two days a week. Full-body still works.");
+    if (w.items.some(function (it) { return it.id === "negative_pullup"; }) && slowLowerYesterday()) out.push("You did slow-lowering pull-ups yesterday or today. Leave a day between them: they can make you sore at first."); // Researcher 26 Dec
     if (!w.warm && w.items.length) out.push("The warm-up is off. Please do a few easy minutes first, so your heart and muscles can ease in.");
     if (!w.cool && w.items.length) out.push("The cool-down is off. Stopping suddenly can make you lightheaded, so walk slowly for a few minutes at the end.");
     return out;
@@ -161,10 +168,16 @@ window.SF_CUSTOM = function (app) {
     return !state.history.some(function (e) { return e.kind === "custom" && new Date(e.date).getTime() < old; });
   }
   var ONE_DAY = "Splitting these sets over two days works just as well and is easier to recover from.";
+  function pickedDays() { return (Array.isArray(state.days) ? state.days : []).length; }
+  function oneDayTip() { return pickedDays() >= 2 ? ONE_DAY.replace(/\.$/, ", like on your next workout day.") : ONE_DAY; } // Researcher 26 Dec tweak
+  function slowLowerYesterday() {
+    var y = new Date(); y.setHours(0, 0, 0, 0); y = y.getTime() - 864e5;
+    return state.history.some(function (e) { return e.kind === "custom" && new Date(e.date).getTime() >= y && (e.sets || []).some(function (x) { return x.id === "negative_pullup"; }); });
+  }
   function weeklyLines(w) {
     var ws = weekSets(w), out = [], early = firstMonth(), T = app.CHAT.texts || {};
     var high = T.weekly_high || "That's a lot. Past about 20 sets a week, extra sets add little and leave you sorer. You could trim a few.";
-    function oneDay(p) { return p.n >= 6 && Object.keys(p.days).length === 1 ? " " + ONE_DAY : ""; }
+    function oneDay(p) { return p.n >= 6 && Object.keys(p.days).length === 1 ? " " + oneDayTip() : ""; }
     if (w.goal === "strength") {
       Object.keys(ws.lifts).forEach(function (id) {
         var p = ws.lifts[id], n = p.n, S = WS.strength;
@@ -269,7 +282,7 @@ window.SF_CUSTOM = function (app) {
       m.appendChild(b);
     });
     box.appendChild(m);
-    box.appendChild(el("p", { class: "hint" }, G.name + ": big moves build up to " + G.sets + " sets of " + range(rr) + " reps, rest " + restText(G.rest_s) + ". " + G.effort + "."));
+    box.appendChild(el("p", { class: "hint" }, G.name + ": big moves build up to " + G.sets + " sets of " + range(rr) + " reps, rest " + restText(G.rest_s) + ". " + effortText(G) + "."));
     box.appendChild(el("p", { class: "hint" }, d.auto ? "Your first " + G.learning.sessions + " sessions of each move use " + G.learning.sets + " sets. After each workout, the app adjusts your reps and tells you what changed and why." : "Your numbers, with the goal's recommendation next to each move."));
     var done = state.history.filter(function (e) { return e.kind === "custom" && e.goal === "strength"; }).length;
     if (d.goal === "strength" && SU.gym() && done < G.learning.sessions) box.appendChild(el("p", { class: "notice" }, GOALS.text.learning_warn));
@@ -552,6 +565,9 @@ window.SF_CUSTOM = function (app) {
     }
     return n;
   }
+  var TRY = { negative_pullup: "pullup" }, TRY_TEXT = { negative_pullup: {
+    next: "Next time, try 1–2 full pull-ups at the start, then your usual slow lowerings.",
+    tip: "Try 1–2 full pull-ups at the start, then your usual slow lowerings. Sharp pain in your shoulder, elbow or wrist? Stop." } };
   /* -> [{ i, id, text, set: new values for the saved item (Pick for me only), bar: true if weight, ladder or version changed, to: a move to offer, up: an increase, undone if rated "Too hard" }] */
   function plan(entry, w) {
     var out = [], R = GOALS.rules;
@@ -588,6 +604,7 @@ window.SF_CUSTOM = function (app) {
         var top = "top of the range with reps to spare, twice in a row. ";
         if (ld) { var st = stepText(it.id, w.goal); st = st[0].toUpperCase() + st.slice(1); return add(top + st + ", and aim for " + lo + " reps again.", { reps: lo, tip: st + " this time." }, true, null, true); }
         var h = EX[it.id].harder;
+        if (TRY[it.id] && useful(TRY[it.id])) return add(top + TRY_TEXT[it.id].next, { reps: hi, tip: TRY_TEXT[it.id].tip }, false, null, true); // a try, never a swap (Researcher 26 Dec)
         if (rung < 2) return add(top + "Next time: " + GOALS.bodyweight_ladder[rung + 1].text.replace(/^./, function (c) { return c.toLowerCase(); }) + " Back to " + lo + " reps.", { reps: lo, rung: rung + 1, tip: null }, true, null, true);
         if (useful(h)) return add(top + "You're ready for the harder version, " + EX[h].name + ", at normal speed.", null, false, h, true);
         if (h && !app.moderateOnly()) return add(top + "The harder version, " + EX[h].name + ", opens at step " + app.harderStep + " of the guided workouts. Until then, stay at " + hi + " slow reps.");
@@ -620,12 +637,34 @@ window.SF_CUSTOM = function (app) {
   }
   function afterRating(entry) { // "Too hard": undo today's increases (Researcher, rule 5). Holds and reductions stay.
     if (!entry || entry.kind !== "custom" || entry.rating !== "hard" || !entry.changes) return "";
-    var up = entry.changes.filter(function (c) { return c.up; });
+    var up = entry.changes.filter(function (c) { return c.up; }), first = FW && app.firstWeeks();
+    if (up.length) {
+      applyPlan(entry.workout_id, up, true);
+      up.forEach(function (c) { var t = entry.targets[c.i]; c.set = null; c.bar = c.up = false; c.to = null; c.text = EX[c.id].name + ": same as today, because it felt too hard" + (t.time_s ? "." : " (" + t.reps + " reps)."); });
+    }
+    if (first && !entry.auto) { app.save(); renderNext(entry); return FW.text.hard_own; } // first 2 weeks, "I'll set my own" or no goal
+    if (first && entry.goal) { stepDownAll(entry); app.save(); renderNext(entry); return FW.text.hard_auto; }
     if (!up.length) return "";
-    applyPlan(entry.workout_id, up, true);
-    up.forEach(function (c) { var t = entry.targets[c.i]; c.set = null; c.bar = c.up = false; c.to = null; c.text = EX[c.id].name + ": same as today, because it felt too hard" + (t.time_s ? "." : " (" + t.reps + " reps)."); });
     app.save(); renderNext(entry);
     return "Because it felt too hard, we've taken back today's increases.";
+  }
+  /* First 2 weeks, "Pick for me" rated Too hard: one step down per move done today, from today's targets (Programmer, first-weeks-v1).
+     Moves that were already reduced today (2 misses) stay as planned. */
+  function stepDownAll(entry) {
+    var done = {};
+    entry.sets.forEach(function (s) { if (done[s.i] == null) done[s.i] = s.id; });
+    Object.keys(done).forEach(function (k) {
+      var i = Number(k), id = done[i], t = entry.targets[i]; if (!t || !EX[id]) return;
+      var old = entry.changes.filter(function (c) { return c.i === i; })[0];
+      if (old && old.bar && !old.up && old.set) return; // already one step down
+      var d = GOALS.dose(id, entry.goal, { gym: SU.gym(), sessions: sessionsOf(id, entry.goal) }); if (!d) return;
+      var item = t.time_s ? { id: id, time_s: t.time_s } : { id: id, reps: t.reps, rung: t.rung || 0 };
+      var e2 = EX[id].easier, r = FW.stepDown(item, { loaded: loaded(id), lo: d.timed ? 0 : d.rep_range[0], easier: e2 && visible(e2) && allowed(e2) ? e2 : null, reduce_pct: GOALS.rules.reduce_pct });
+      var c = { i: i, id: id, text: EX[id].name + ": " + r.text, set: r.set, bar: !!r.set, to: r.to, up: false };
+      if (r.set) applyPlan(entry.workout_id, [c]);
+      if (old) entry.changes[entry.changes.indexOf(old)] = c; else entry.changes.push(c);
+    });
+    entry.changes.sort(function (a, b) { return a.i - b.i; });
   }
   function renderNext(entry) {
     var box = $("done-next"); box.innerHTML = "";
@@ -705,7 +744,7 @@ window.SF_CUSTOM = function (app) {
     else if (id) (timed ? EX[id].cues : cues(it)).forEach(function (c) { ul.appendChild(el("li", null, c)); });
     var Gs = !timed && ph !== "rest" && it && scheme(S, it);
     if (S.easy && !timed && ph !== "rest" && it) ul.appendChild(el("li", { class: "chg" }, app.DATA.easier_week.text.during));
-    else if (Gs) { if (S.auto && it.rung) ul.appendChild(el("li", { class: "chg" }, ladderText(it))); ul.appendChild(el("li", null, Gs.effort + ".")); }
+    else if (Gs) { if (S.auto && it.rung) ul.appendChild(el("li", { class: "chg" }, ladderText(it))); ul.appendChild(el("li", null, effortText(Gs) + ".")); }
     if (ph === "rest" && n && !n.s && hasWarmups(n.i)) ul.appendChild(el("li", null, "First: " + plural(wuNow(n.i).length, "warm-up set")));
     renderLog();
     $("c-swap").hidden = !target; $("c-howto").hidden = !id; if (id) $("c-howto").textContent = app.howTo.label(id);

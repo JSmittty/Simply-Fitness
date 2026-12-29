@@ -26,6 +26,8 @@
   G.dose = function (id, goal, ctx) {
     var d = dose(id, goal, ctx);
     if (d && d.timed) { var h = G.hold(id); d.rec = h.rec; d.add_s = h.add_s; d.max_s = h.max_s; d.next = h.next; }
+    /* Programmer 27 Dec: no "Try the harder version" on moves that have none (pause side lunge, pause squat). */
+    if (d && !d.timed && d.rec === G.text.rec["bw.hypertrophy"] && X[id] && !X[id].harder) d.rec = "Recommended for Muscle size: 3 × 8–20, rest 1–2 min. Easy at 20? Slow the lowering to 3 seconds.";
     return d;
   };
 

@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=12">
 </head>
 <body>
 <header class="top">
@@ -21,6 +21,7 @@
   <!-- First-launch safety screen -->
   <section id="view-safety" class="view" hidden>
     <h2>Before you start</h2>
+    <p id="screen-why" class="notice" hidden></p>
     <p class="disclaimer" data-disclaimer></p>
     <p>Answer a few quick questions:</p>
     <ol id="screening" class="screening"></ol>
@@ -79,7 +80,8 @@
     <div class="card">
       <h3>Health check</h3>
       <p id="set-check" class="hint"></p>
-      <button class="btn small" data-recheck>Retake health check</button>
+      <div class="two"><button class="btn small" data-recheck data-changed>My health has changed</button><button class="btn small" data-recheck>Retake health check</button></div>
+      <p class="hint">New diagnosis, new medicine or surgery? Tap "My health has changed", answer the questions again, and talk to your doctor before your next workout. We also ask again every year.</p>
     </div>
     <div class="card" id="set-preg-card">
       <h3>Pregnancy</h3>
@@ -119,6 +121,7 @@
       <div class="choice">
         <h3>Guided workout</h3>
         <p>We pick the moves and run the clock.</p>
+        <p id="home-first" class="hint" hidden></p>
         <div class="choice-btns">
           <button class="btn primary" data-guided="30">30 min</button>
           <button class="btn primary" data-guided="45">45 min</button>
@@ -136,6 +139,8 @@
       </div>
     </div>
     <p id="home-check"></p>
+    <button id="ill-open" class="linkbtn" type="button" hidden></button>
+    <p id="ill-msg" class="notice" role="status" hidden></p>
     <button class="btn small" data-recheck>Retake health check</button>
     <p class="hint">Retake the check if your health changes. We'll ask again every year.</p>
   </section>
@@ -150,6 +155,10 @@
       <button class="dur" data-min="30" role="radio">30<span>min</span></button>
       <button class="dur" data-min="45" role="radio">45<span>min</span></button>
       <button class="dur" data-min="60" role="radio">60<span>min</span></button>
+    </div>
+    <div class="levelrow" id="variant-row" hidden>
+      <span>Workout</span>
+      <div class="seg" id="variant-seg" role="group" aria-label="Starter A or Starter B"></div>
     </div>
     <div id="summary" class="card"></div>
     <div class="levelrow">
@@ -336,27 +345,30 @@
 </nav>
 
 <!-- Bump ?v= here and VERSION in sw.js together, so phones never mix old and new files. -->
-<script src="data/workouts.js?v=11"></script>
-<script src="data/library-v0.3.js?v=11"></script>
-<script src="data/library-v0.4.js?v=11"></script>
-<script src="data/library-gym-v0.1.js?v=11"></script>
-<script src="data/library-gym-v0.2.js?v=11"></script>
-<script src="data/workouts-gym-v0.1.js?v=11"></script>
-<script src="data/plan-v0.2.js?v=11"></script>
-<script src="data/goals-v1.js?v=11"></script>
-<script src="data/goals-v1.1.js?v=11"></script>
-<script src="data/helpers-v1.js?v=11"></script>
-<script src="data/easier-week-v1.js?v=11"></script>
-<script src="data/demos-v0.1.js?v=11"></script>
-<script src="data/privacy-v1.js?v=11"></script>
-<script src="data/chat.js?v=11"></script>
-<script src="data/chat-v1.1.js?v=11"></script>
-<script src="data/chat-v1.2.js?v=11"></script>
-<script src="data/chat-v1.3.js?v=11"></script>
-<script src="js/howto.js?v=11"></script>
-<script src="js/setup.js?v=11"></script>
-<script src="js/custom.js?v=11"></script>
-<script src="js/extras.js?v=11"></script>
-<script src="js/app.js?v=11"></script>
+<script src="data/workouts.js?v=12"></script>
+<script src="data/library-v0.3.js?v=12"></script>
+<script src="data/library-v0.4.js?v=12"></script>
+<script src="data/library-gym-v0.1.js?v=12"></script>
+<script src="data/library-gym-v0.2.js?v=12"></script>
+<script src="data/library-v0.5.js?v=12"></script>
+<script src="data/workouts-gym-v0.1.js?v=12"></script>
+<script src="data/workouts-b-v0.1.js?v=12"></script>
+<script src="data/plan-v0.2.js?v=12"></script>
+<script src="data/goals-v1.js?v=12"></script>
+<script src="data/goals-v1.1.js?v=12"></script>
+<script src="data/helpers-v1.js?v=12"></script>
+<script src="data/easier-week-v1.js?v=12"></script>
+<script src="data/first-weeks-v1.js?v=12"></script>
+<script src="data/demos-v0.1.js?v=12"></script>
+<script src="data/privacy-v1.js?v=12"></script>
+<script src="data/chat.js?v=12"></script>
+<script src="data/chat-v1.1.js?v=12"></script>
+<script src="data/chat-v1.2.js?v=12"></script>
+<script src="data/chat-v1.3.js?v=12"></script>
+<script src="js/howto.js?v=12"></script>
+<script src="js/setup.js?v=12"></script>
+<script src="js/custom.js?v=12"></script>
+<script src="js/extras.js?v=12"></script>
+<script src="js/app.js?v=12"></script>
 </body>
 </html>

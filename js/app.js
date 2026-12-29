@@ -10,6 +10,8 @@
   var PROG = DATA.progression, STEPS = PROG.steps, LEVELS = PROG.levels, DAY = 864e5;
   var MIN_WORK_DONE = 0.9; // a workout counts toward moving up only if this share of its work time was really done (not skipped)
   var LEVEL_NAMES = { easier: "Easier", standard: "Standard", harder: "Harder" };
+  var FW = DATA.first_weeks; // Programmer 28 Dec: first 2 weeks from the first logged workout
+  function firstWeeks() { var h = state.history; return !!FW && FW.on(h.length ? h[h.length - 1].date : null, Date.now()); }
   if (CHAT.texts && DATA.goals && DATA.goals.text) DATA.goals.text.learning_done = CHAT.texts.learning_done; // Chat & Safety, 22 Dec: depends on form
 
   /* ---------- storage (wrapped: storage can throw or be empty) ---------- */
@@ -33,10 +35,23 @@
   function el(tag, attrs, text) { var e = document.createElement(tag); if (attrs) for (var k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
   /* Gym users get the Programmer's gym versions (track: "gym") once they exist; until then the bodyweight ones. */
   function gymVersion(min) { return DATA.workouts.filter(function (w) { return w.duration_min === min && w.track === "gym"; })[0]; }
-  function workoutFor(min) {
-    var g = setup.gym() && gymVersion(min);
-    if (g) return withFallbacks(g);
-    return DATA.workouts.filter(function (w) { return w.duration_min === min && w.track !== "gym"; })[0];
+  /* Starter A and B (Programmer, 26 Dec): same length and track, then the variant. A missing variant is "A". */
+  function variantOf(w) { return (w && w.variant) || "A"; }
+  function candidates(min) {
+    var gym = setup.gym() && gymVersion(min);
+    return DATA.workouts.filter(function (w) { return w.duration_min === min && (gym ? w.track === "gym" : w.track !== "gym"); });
+  }
+  function variants(min) { var seen = {}; candidates(min).forEach(function (w) { seen[variantOf(w)] = 1; }); return Object.keys(seen).sort(); }
+  /* By default the variant not done last time (newest guided workout), so A and B take turns; none yet gives A. */
+  function nextVariant() {
+    var last = state.history.filter(function (e) { return e.kind !== "custom"; })[0];
+    return last && (last.variant || "A") === "A" ? "B" : "A";
+  }
+  function workoutFor(min, v) {
+    var list = candidates(min); if (!list.length) return null;
+    v = v || nextVariant();
+    var w = list.filter(function (x) { return variantOf(x) === v; })[0] || list[0];
+    return w.track === "gym" ? withFallbacks(w) : w;
   }
   /* Gym workouts: a move whose equipment is unticked becomes its bodyweight fallback (Programmer, 20 Dec). */
   function withFallbacks(w) {
@@ -169,7 +184,7 @@
     current = name;
     if (name === "progress") renderProgress();
     if (name === "home") { checkLayoff(); renderHome(); }
-    if (name === "workout") { checkLayoff(); renderPicker(); }
+    if (name === "workout") { checkLayoff(); selVar = null; renderPicker(); }
     if (name === "plan") renderPlan();
     if (custom.views[name]) custom.views[name]();
     if (setup.views[name]) setup.views[name]();
@@ -217,13 +232,18 @@
       }
       btn.disabled = !done;
       btn.onclick = function () {
-        state.screened = true; state.screenedAt = new Date().toISOString(); state.screenVersion = CHAT.screening_version; state.screenAnswers = answers;
+        state.screened = true; state.healthChanged = false; state.screenedAt = new Date().toISOString(); state.screenVersion = CHAT.screening_version; state.screenAnswers = answers;
         state.screenResult = o.confirm && cleared ? o.after_confirm : key;
         if (!answers.unsure) state.pregAsked = false; // asked again if a later retake says "pregnant or unsure"
         setStep(state.step); save(); show(afterCheck());
       };
     }
     ol.innerHTML = ""; adv.hidden = true; btn.disabled = true; CHAT.screening.forEach(add);
+    var why = $("screen-why"), T = CHAT.texts || {}; // Researcher 27 Dec: answers count for up to 12 months (PAR-Q+ 2025)
+    var oldVer = state.screenVersion !== CHAT.screening_version, expired = Date.now() - new Date(state.screenedAt || 0).getTime() >= 365 * DAY;
+    why.hidden = !state.screenedAt || !(oldVer || expired) || !!state.healthChanged;
+    why.textContent = !oldVer ? T.screen_year || "It's been a year since your last health check. Health can change, so we ask again. It takes about a minute."
+      : T.screen_updated || "The health questions were updated, so please answer them again. It takes about a minute.";
   }
 
   function afterCheck() { return setup.needsPreg() ? "preg" : setup.needsSetup() ? "setup" : "home"; }
@@ -241,8 +261,20 @@
     var ch = document.querySelector(".choices"); ch.parentNode.insertBefore($("home-check"), screenedOk() ? ch.nextSibling : $("home-notice"));
     custom.renderHome();
     var pn = planNow();
+    var fh = $("home-first"); fh.hidden = !(firstWeeks() && !pn && screenedOk()); fh.textContent = FW ? FW.text.start_hint : "";
+    renderIll();
     $("home-plan").textContent = !pn ? "4-week plan" : pn.finished ? "Plan finished ✓" : "Plan: week " + pn.week;
   }
+
+  /* "Feeling ill today?" (Researcher 27 Dec, PAR-Q+ 2025: delay activity during a cold or fever). Never blocks. */
+  var illToday = null;
+  function renderIll() {
+    var today = new Date().toDateString(), on = illToday === today, T = CHAT.texts || {};
+    $("ill-open").hidden = !screenedOk() || on; $("ill-msg").hidden = !on;
+    $("ill-open").textContent = T.ill_q || "Feeling ill today (cold, fever)?";
+    $("ill-msg").textContent = T.ill_rest || "Rest today and start again once you feel better. A fever, chest cold or body aches are good reasons to wait. When you come back, start with a 30-minute workout.";
+  }
+  $("ill-open").addEventListener("click", function () { illToday = new Date().toDateString(); renderIll(); });
 
   /* ---------- 4-week plan (Workout Programmer, plan v0.2) ---------- */
   var PLAN = DATA.plan;
@@ -290,7 +322,8 @@
   Array.prototype.forEach.call(document.querySelectorAll("[data-go]"), function (b) { b.addEventListener("click", function () { show(b.dataset.go); }); });
 
   /* ---------- picker ---------- */
-  var selMin = [30, 45, 60].indexOf(state.lastMin) >= 0 ? state.lastMin : 30;
+  var selMin = firstWeeks() ? FW.guided_minutes : [30, 45, 60].indexOf(state.lastMin) >= 0 ? state.lastMin : 30;
+  var selVar = null; // Starter A or B picked on the guided screen; null = the next one in turn
   function renderPicker() {
     Array.prototype.forEach.call(document.querySelectorAll(".dur"), function (b) {
       b.setAttribute("aria-checked", Number(b.dataset.min) === selMin ? "true" : "false");
@@ -300,10 +333,19 @@
       b.disabled = rank(b.dataset.level) > rank(stepInfo(state.step).level);
     });
     var gymNote = setup.gym() && !gymVersion(selMin) ? "Gym versions of the guided workouts are on the way. Until then, this is the bodyweight workout." : "";
-    var nt = [extras.easyOn() ? DATA.easier_week.text.during_guided : "", state.notice, gymNote].filter(Boolean).join(" ");
+    var firstNote = firstWeeks() && !planNow() && selMin !== FW.guided_minutes ? FW.text.start_hint : "";
+    var nt = [extras.easyOn() ? DATA.easier_week.text.during_guided : "", state.notice, gymNote, firstNote].filter(Boolean).join(" ");
     $("notice").hidden = !nt; $("notice").textContent = nt;
     renderSore(false);
-    var w = workoutFor(selMin), box = $("summary");
+    var vs = variants(selMin), vbox = $("variant-seg");
+    if (!selVar || vs.indexOf(selVar) < 0) selVar = vs.indexOf(nextVariant()) >= 0 ? nextVariant() : vs[0] || "A";
+    vbox.innerHTML = ""; $("variant-row").hidden = vs.length < 2;
+    vs.forEach(function (v) {
+      var b = el("button", { type: "button", "aria-pressed": String(v === selVar) }, "Starter " + v + (v === nextVariant() ? " (next)" : ""));
+      b.addEventListener("click", function () { selVar = v; renderPicker(); });
+      vbox.appendChild(b);
+    });
+    var w = workoutFor(selMin, selVar), box = $("summary");
     box.innerHTML = "";
     renderCheck($("today-check"));
     if (!w) { box.textContent = "No workout yet for this length."; $("start").disabled = true; return; }
@@ -352,11 +394,11 @@
   });
   Array.prototype.forEach.call(document.querySelectorAll("[data-recheck]"), function (b) {
     b.addEventListener("click", function () {
-      state.screened = false; save(); // the old answers stop counting as soon as a retake starts
+      state.screened = false; state.healthChanged = b.hasAttribute("data-changed"); save(); // the old answers stop counting as soon as a retake starts
       renderSafety(); show("safety");
     });
   });
-  $("start").addEventListener("click", function () { startWorkout(workoutFor(selMin)); });
+  $("start").addEventListener("click", function () { startWorkout(workoutFor(selMin, selVar)); });
 
   /* ---------- audio / vibration / wake lock ---------- */
   var actx = null;
@@ -520,7 +562,7 @@
     var doneSec = P.activeSec, reachedEnd = completed;
     completed = reachedEnd && P.workDone >= P.workTotal * MIN_WORK_DONE;
     var entry = { date: new Date().toISOString(), workout_id: P.w.id, title: P.w.title, minutes: Math.round(doneSec / 60),
-      planned: P.w.duration_min, completed: completed, step: activeStep(), level: level(), swaps: P.swaps, rating: null };
+      planned: P.w.duration_min, completed: completed, step: activeStep(), level: level(), swaps: P.swaps, rating: null, variant: variantOf(P.w) };
     if (extras.easyOn()) entry.easy = true;
     if (doneSec >= 60) { state.history.unshift(entry); state.history = state.history.slice(0, 200); extras.logged(entry); save(); }
     showDone(doneSec >= 60 ? entry : null, reachedEnd ? "Workout complete!" : "Workout ended", completed ? "Nice work: " + P.w.duration_min + " minutes done." : "You did " + Math.round(doneSec / 60) + " of " + P.w.duration_min + " minutes. That still counts.");
@@ -558,6 +600,7 @@
       } else if (r === "hard") {
         var from = rawStep(); setStep(from - PROG.down_after_hard);
         msg = from > 1 ? "Got it. Next time is step " + state.step + ": " + stepText(state.step) + "." : "You're on the easiest step. Pause whenever you need to; that's fine.";
+        if (firstWeeks()) { selMin = state.lastMin = FW.guided_minutes; if (!planNow()) msg += " " + FW.text.hard_guided; } // first 2 weeks: next one is 30 min too
       } else msg = "Great. We'll keep it the same next time.";
       save();
       Array.prototype.forEach.call(document.querySelectorAll(".rate button"), function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); x.disabled = true; });
@@ -572,7 +615,7 @@
     var monday = new Date(now); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
     $("st-total").textContent = h.length;
     var wkN = h.filter(function (e) { return new Date(e.date) >= monday; }).length; // never show a zero (Researcher 21 Dec)
-    $("st-week").textContent = wkN || "Aim 2"; $("st-week").nextElementSibling.textContent = wkN ? "this week" : "workouts this week";
+    $("st-week").textContent = wkN || "Aim " + extras.goal(); $("st-week").nextElementSibling.textContent = wkN ? "this week" : "workouts this week";
     $("st-weeks").textContent = extras.activeWeeks();
     $("st-min").textContent = h.reduce(function (a, e) { return a + (e.minutes || 0); }, 0);
     $("st-level").textContent = "Step " + state.step + " of " + STEPS.length;
@@ -648,6 +691,7 @@
     moderateOnly: function () { return maxLevel() !== "harder"; }, harderUnlocked: function () { return maxLevel() === "harder" && stepInfo(state.step).level === "harder"; }, harderStep: stepOf("harder"),
     somethingWrong: function () { if (current === "player" && P) $("pl-wrong").click(); else if (current === "custom") $("c-wrong").click(); else howTo.stopList(); },
     openOverlay: openOverlay, closeOverlay: closeOverlay, showDone: showDone, LEVEL_NAMES: LEVEL_NAMES,
+    firstWeeks: firstWeeks, nextVariant: nextVariant,
     openGuided: function (min) { selMin = min; state.lastMin = min; save(); show("workout"); }, logged: function (e) { extras.logged(e); }, easyOn: function () { return extras.easyOn(); } };
   var extras = null;
   var howTo = app.howTo = window.SF_HOWTO(app);
@@ -667,5 +711,5 @@
   } catch (e) {}
 
   // test hooks
-  window.SF = { workoutFor: workoutFor, planNow: planNow, buildTimeline: buildTimeline, totalSeconds: totalSeconds, answer: answer, state: function () { return state; }, player: function () { return P; }, custom: custom, extras: extras, resolve: resolve, setup: setup };
+  window.SF = { workoutFor: workoutFor, planNow: planNow, buildTimeline: buildTimeline, totalSeconds: totalSeconds, answer: answer, state: function () { return state; }, player: function () { return P; }, custom: custom, extras: extras, resolve: resolve, setup: setup, variants: variants, nextVariant: nextVariant, firstWeeks: firstWeeks };
 })();
