@@ -44,6 +44,7 @@
     "chest_stretch", "hinge_1leg_chair", "calf_raise", "side_plank_knees", "step_touch", "punches",
     "step_jack", "knee_drive", "side_lunge", "chest_press", "rear_delt_machine", "ab_crunch_machine", "db_farmer_carry",
     "pause_side_lunge", "db_side_lunge", "scap_pullup", // Programmer 27 Dec (library v0.5)
+    "rfe_split_squat", "one_leg_box_squat", // Programmer 29 Dec (strength-bw-v1)
     { id: "walk_breathing", low: true }, { id: "bike", low: true }, { id: "treadmill_walk", low: true }
   ];
 })(window.SF_DATA);

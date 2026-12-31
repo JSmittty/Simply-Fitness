@@ -104,12 +104,18 @@ window.SF_EXTRAS = function (app) {
     var b = bestOf(state.history), ids = Object.keys(b).sort(function (p, q) { return t(b[q]) - t(b[p]); }), ul = $("best-list");
     ul.innerHTML = ""; $("best-count").textContent = ids.length ? "· " + ids.length + (ids.length === 1 ? " move" : " moves") : "";
     if (!ids.length) { ul.appendChild(el("li", null, "Log a Build your own workout and your best sets show up here.")); return; }
-    ids.forEach(function (id) {
+    var MAX = 10, all = !!renderBests.all; // capped list: the 10 newest bests, with a button for the rest
+    ids.slice(0, all ? ids.length : MAX).forEach(function (id) {
       var li = el("li"), left = el("div");
       left.appendChild(el("div", null, app.EX[id].name));
       left.appendChild(el("small", null, new Date(b[id].date).toLocaleDateString(undefined, { month: "short", day: "numeric" })));
       li.appendChild(left); li.appendChild(el("b", null, bestText(id, b[id]))); ul.appendChild(li);
     });
+    if (ids.length > MAX) {
+      var more = el("button", { type: "button", class: "linkbtn" }, all ? "Show fewer" : "Show all " + ids.length);
+      more.addEventListener("click", function () { renderBests.all = !all; renderBests(); });
+      var li2 = el("li", { class: "best-more" }); li2.appendChild(more); ul.appendChild(li2);
+    }
   }
   /* Chat & Safety 24 Dec (C.texts.rules.new_best): holds count up to 60 s (120 s each-side), reps up to 20,
      and no New best for an Easier-week workout or one rated Too hard (that rating clears it on the done screen). */
@@ -213,6 +219,8 @@ window.SF_EXTRAS = function (app) {
       b("Keep " + g, null, true); b("Set " + n + " for now", function () { state.weekGoal = n; }); b("Change my days", toDays);
     } else {
       c.appendChild(el("p", null, "New week, fresh start. What would fit this week?"));
+      var RL = (app.CHAT.texts || {}).review_lighter; // Chat & Safety 29 Dec: the card hides the welcome-back notice, so say the step went down
+      if (RL && state.history[0] && gapDays() >= LIGHTER_DAYS) c.appendChild(el("p", { class: "hint" }, RL));
       b("Keep my days", null, true); b("Just 1 workout", function () { state.weekGoal = 1; }); b("A 30-minute one", function () { setTimeout(function () { app.openGuided(30); }, 0); });
     }
     c.appendChild(row);
