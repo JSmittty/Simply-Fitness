@@ -149,14 +149,14 @@
     var firstEx = w.blocks[0].steps[0].exercise_id;
     segs.push({ kind: "prep", seconds: DATA.prep_s, base: firstEx, block: "Get ready", round: "" });
     w.blocks.forEach(function (b, bi) {
-      var label = blockLabel(b, bi, w);
+      var label = blockLabel(b, bi, w), cool = b.type === "cooldown", skip = cool && !!b.skippable; // warm-cool-v1: the cool-down never counts toward the 90% work check
       var rounds = b.format === "circuit" ? (b.rounds || 1) : 1;
       for (var r = 1; r <= rounds; r++) {
         b.steps.forEach(function (st) {
           var t = times(b, st);
           segs.push({ kind: "work", seconds: t.work_s, breather: b.type === "main" && b.format !== "circuit", base: st.exercise_id, note: st.note || "", block: label,
-            round: b.format === "circuit" ? "Round " + r + " of " + rounds : "" });
-          if (t.rest_s > 0) segs.push({ kind: "rest", seconds: t.rest_s, block: label, round: "" });
+            round: b.format === "circuit" ? "Round " + r + " of " + rounds : "", cool: cool, skippable: skip, tip: cool ? b.tip || "" : "" });
+          if (t.rest_s > 0) segs.push({ kind: "rest", seconds: t.rest_s, block: label, round: "", cool: cool, skippable: skip });
         });
         if (r < rounds && b.rest_between_rounds_s > 0) segs.push({ kind: "rest", seconds: b.rest_between_rounds_s, block: label, round: "Round " + r + " done" });
       }
@@ -429,7 +429,7 @@
     state.notice = ""; save();
     P = { w: w, segs: buildTimeline(w), i: 0, remaining: 0, endsAt: 0, paused: false, swaps: {}, timer: null, lastWhole: null, halfBeeped: false, workDone: 0, activeSec: 0 };
     P.total = P.segs.reduce(function (a, s) { return a + s.seconds; }, 0);
-    P.workTotal = P.segs.reduce(function (a, s) { return a + (s.kind === "work" ? s.seconds : 0); }, 0);
+    P.workTotal = P.segs.reduce(function (a, s) { return a + (s.kind === "work" && !s.cool ? s.seconds : 0); }, 0);
     show("player"); keepAwake(true); beep(660, 120);
     goTo(0);
     P.timer = setInterval(tick, 100);
@@ -458,6 +458,7 @@
       nameEl.textContent = EX[id].name;
       EX[id].cues.slice(0, 3).forEach(function (c) { cues.appendChild(el("li", null, c)); });
       if (s.note) cues.appendChild(el("li", null, s.note));
+      if (s.tip) cues.appendChild(el("li", null, s.tip));
     } else if (id) {
       nameEl.textContent = s.kind === "rest" ? "Up next: " + EX[id].name : "First: " + EX[id].name;
       cues.appendChild(el("li", null, s.kind === "rest" ? "Breathe. Shake it out." : "Clear some space. Chair or counter nearby."));
@@ -477,6 +478,8 @@
       if (nx.kind === "rest") { nxt.appendChild(el("b", null, "Rest " + nx.seconds + "s")); if (nw) nxt.appendChild(document.createTextNode(", then " + EX[resolve(nw.base, P.swaps)].name)); }
       else nxt.appendChild(el("b", null, EX[resolve(nx.base, P.swaps)].name + " · " + nx.seconds + "s"));
     }
+    var sk = $("pl-skipcool"), WC = DATA.warm_cool;
+    if (sk) { sk.hidden = !(WC && s.cool && s.skippable); if (WC) sk.textContent = WC.texts.skip_link; }
     updateTime();
   }
   function remainingTotal() {
@@ -492,7 +495,7 @@
     var before = P.remaining;
     P.remaining = Math.max(0, (P.endsAt - performance.now()) * SPEED / 1000);
     var spent = Math.max(0, before - P.remaining);
-    P.activeSec += spent; if (P.segs[P.i].kind === "work") P.workDone += spent;
+    P.activeSec += spent; if (P.segs[P.i].kind === "work" && !P.segs[P.i].cool) P.workDone += spent;
   }
   function tick() {
     if (!P || P.paused) return;
@@ -557,7 +560,9 @@
   $("pl-easier").addEventListener("click", function () { swap("easier"); });
   $("pl-harder").addEventListener("click", function () { swap("harder"); });
 
-  function finish(completed) {
+  var skipCool = $("pl-skipcool");
+  if (skipCool) skipCool.addEventListener("click", function () { if (P) finish(true, true); });
+  function finish(completed, skippedCool) {
     clearInterval(P.timer); keepAwake(false);
     var doneSec = P.activeSec, reachedEnd = completed;
     completed = reachedEnd && P.workDone >= P.workTotal * MIN_WORK_DONE;
@@ -565,7 +570,7 @@
       planned: P.w.duration_min, completed: completed, step: activeStep(), level: level(), swaps: P.swaps, rating: null, variant: variantOf(P.w) };
     if (extras.easyOn()) entry.easy = true;
     if (doneSec >= 60) { state.history.unshift(entry); state.history = state.history.slice(0, 200); extras.logged(entry); save(); }
-    showDone(doneSec >= 60 ? entry : null, reachedEnd ? "Workout complete!" : "Workout ended", completed ? "Nice work: " + P.w.duration_min + " minutes done." : "You did " + Math.round(doneSec / 60) + " of " + P.w.duration_min + " minutes. That still counts.");
+    showDone(doneSec >= 60 ? entry : null, reachedEnd ? "Workout complete!" : "Workout ended", (completed ? "Nice work: " + P.w.duration_min + " minutes done." : "You did " + Math.round(doneSec / 60) + " of " + P.w.duration_min + " minutes. That still counts.") + (skippedCool && DATA.warm_cool ? " " + DATA.warm_cool.texts.skipped : ""));
   }
   var doneEntry = null; // the history entry the rating belongs to (null if it was too short to keep)
   function showDone(entry, title, sub) {

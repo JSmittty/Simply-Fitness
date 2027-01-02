@@ -138,8 +138,10 @@ window.SF_CUSTOM = function (app) {
     if (!(w.goal && !w.auto)) Object.keys(per).forEach(function (g) { if (per[g] >= 6 && per[g] <= NO.sets_per_group) out.push(GROUP[g] + " has " + per[g] + " sets in this workout. " + oneDayTip()); });
     if (pickedDays() >= 4) out.push("With " + pickedDays() + " workout days, an upper/lower split (upper body one day, legs and glutes the next) keeps each muscle at about two days a week. Full-body still works.");
     if (w.items.some(function (it) { return it.id === "negative_pullup"; }) && slowLowerYesterday()) out.push("You did slow-lowering pull-ups yesterday or today. Leave a day between them: they can make you sore at first."); // Researcher 26 Dec
-    if (!w.warm && w.items.length) out.push("The warm-up is off. Please do a few easy minutes first, so your heart and muscles can ease in.");
-    if (!w.cool && w.items.length) out.push("The cool-down is off. Stopping suddenly can make you lightheaded, so walk slowly for a few minutes at the end.");
+    var WC = app.DATA.warm_cool || null; // Programmer + Researcher 1 Jan (warm-cool-v1)
+    if (!w.warm && w.items.length) out.push("The warm-up is off. Please do a few easy minutes first, so your heart and muscles can ease in." + (WC ? " " + WC.texts.no_warm_why : ""));
+    if (!w.cool && w.items.length) out.push(WC ? WC.texts.no_cool_tip : "The cool-down is off. Stopping suddenly can make you lightheaded, so walk slowly for a few minutes at the end.");
+    if (w.warm !== undefined && WC && WC.longHolds(w.items).length) out.push(WC.texts.long_hold_tip);
     return out;
   }
 
@@ -336,7 +338,8 @@ window.SF_CUSTOM = function (app) {
         row.appendChild(el("div", { class: "b-auto" }, it.sets + " × " + it.reps + " reps · rest " + restText(G.rest_s)));
         li.appendChild(row);
         var n = sessionsOf(it.id, d.goal);
-        row = el("div", { class: "hint" }, "Set by the app, range " + range(G.rep_range) + "." + (G.learning ? " Learning session " + (n + 1) + " of " + GOALS[d.goal].learning.sessions + "." : "") + (it.rung ? " " + ladderText(it, d.goal) : ""));
+        var rr = G.rep_range; if (G.progression === "strength_gym" && [10, 12].indexOf(it.cap) >= 0) rr = [rr[0], it.cap]; // big next weight: show the raised cap (Team Lead 1 Jan)
+        row = el("div", { class: "hint" }, "Set by the app, range " + range(rr) + "." + (rr[1] !== G.rep_range[1] ? " Up to " + rr[1] + " because the next weight is a big jump." : "") + (G.learning ? " Learning session " + (n + 1) + " of " + GOALS[d.goal].learning.sessions + "." : "") + (it.rung ? " " + ladderText(it, d.goal) : ""));
       }
       else {
         row.appendChild(stepper(it, "sets", "sets", plural(it.sets, "set")));
@@ -583,7 +586,13 @@ window.SF_CUSTOM = function (app) {
   }
   /* -> [{ i, id, text, set: new values for the saved item (Pick for me only), bar: true if weight, ladder or version changed, to: a move to offer, up: an increase, undone if rated "Too hard" }] */
   function plan(entry, w) {
-    var out = [], R = GOALS.rules;
+    var out = [], R = GOALS.rules, GU = GOALS.guards;
+    /* Reduce guards (Programmer 31 Dec, reduce-guards-v1): learning, back after 14+ days, bad day. Pick for me only. */
+    if (GU && w.auto && GOALS[w.goal]) GU.prep(entry, state.history, w.items.map(function (it) {
+      var d = doseOf(w, it); if (!d || d.timed) return null;
+      var td = gdose(it.id, w.goal, { gym: SU.gym(), sessions: sessionsOf(it.id, w.goal) - 1 });
+      return { id: it.id, lo: td.rep_range[0], learning: !!td.learning };
+    }).filter(Boolean));
     w.items.forEach(function (it, i) {
       var sets = entry.sets.filter(function (e) { return e.i === i && e.id === it.id; }); if (!sets.length) return;
       var name = EX[it.id].name, d = doseOf(w, it), full = sets.length >= it.sets, last = sets[sets.length - 1];
@@ -594,12 +603,20 @@ window.SF_CUSTOM = function (app) {
       if (!w.auto || !d) { var s = suggestion(it.id, w.goal); if (s) add(s, null, false, null, true); return; }
 
       var repsDone = sets.map(function (e) { return e.reps; });
+      if (GU && entry.guard) {
+        var tdg = gdose(it.id, w.goal, { gym: SU.gym(), sessions: sessionsOf(it.id, w.goal) - 1 }), lo0 = tdg.rep_range[0];
+        var gr = GU.before({ id: it.id, rating: entry.rating, sets: repsDone, lo: lo0, bad_day: entry.guard.bad_day, excused: entry.guard.excused[it.id] || null,
+          misses: streak(it.id, w.goal, GU.miss(it.id, function (s) { return GU.isMiss(s, lo0); })),
+          since_cut: GU.sinceCut(entry, state.history, it.id), loaded: loaded(it.id),
+          offer: loaded(it.id) ? GOALS.sgym.smallStepSwap(it.id, function (a) { return visible(a) && allowed(a); }) : useful(EX[it.id].easier) });
+        if (gr) return addR(gr, { guard: true });
+      }
       /* Strength, bodyweight (Programmer 29 Dec, strength-bw-v1): its own first-match rules, before graduation and misses. */
       if (sbwOn(it.id, w.goal)) {
         var nx = GOALS.sbw.next(it.id), prev = lastChange(entry, it.id);
         return addR(GOALS.sbw.plan({
           id: it.id, reps: it.reps, rung: it.rung || 0, sets: repsDone, full: full, rating: entry.rating,
-          tops: streak(it.id, w.goal, GOALS.sbw.isTop), misses: streak(it.id, w.goal, GOALS.sbw.isMiss),
+          tops: streak(it.id, w.goal, GOALS.sbw.isTop), misses: streak(it.id, w.goal, GU ? GU.miss(it.id, GOALS.sbw.isMiss) : GOALS.sbw.isMiss),
           harder: useful(nx), locked: !!nx && !useful(nx) && visible(nx) && !app.moderateOnly(),
           offered: !!nx && !!prev && prev.to === nx, easier: useful(EX[it.id].easier)
         }));
@@ -609,7 +626,7 @@ window.SF_CUSTOM = function (app) {
       var lo = today.rep_range[0], hi = today.rep_range[1], target = it.reps, rung = it.rung || 0, low = Math.min.apply(null, sets.map(function (e) { return e.reps; }));
       var miss = low < lo, graduates = now === learnt && today.learning && !d.learning, ld = loaded(it.id);
       function isTop(s, e) { return e.rating !== "hard" && s.every(function (x) { return x.reps >= hi; }) && s[s.length - 1].more2 === true; }
-      function isMiss(s) { return s.some(function (x) { return x.reps < lo; }); }
+      function isMiss(s, e) { return GU ? !GU.excused(e, it.id) && GU.isMiss(s, lo) : s.some(function (x) { return x.reps < lo; }); }
 
       if (graduates && d.rep_range[0] !== lo) { // Strength, big weighted move: 8-10 -> 6-8
         var tip = miss ? "Same weight, and aim for " + d.start_reps + " reps." : GOALS.text.learning_done;
@@ -621,10 +638,10 @@ window.SF_CUSTOM = function (app) {
         var own = it.next_w || null, nxw = GOALS.sgym.next(it.id, wu, state.units, own);
         var res = GOALS.sgym.plan({
           id: it.id, reps: it.reps, sets: repsDone, full: full, rating: entry.rating, w: wu, unit: state.units, own: own, cap: it.cap || null,
-          tops: streak(it.id, w.goal, GOALS.sgym.isTop(nxw ? nxw.cap : 8)), misses: streak(it.id, w.goal, GOALS.sgym.isMiss),
+          tops: streak(it.id, w.goal, GOALS.sgym.isTop(nxw ? nxw.cap : 8)), misses: streak(it.id, w.goal, GU ? GU.miss(it.id, GOALS.sgym.isMiss) : GOALS.sgym.isMiss),
           swap_ok: function (a) { return visible(a) && allowed(a); }
         });
-        return addR(res, (res.rule === 3 || res.rule === 4) && wu && nxw ? { sg: { rule: res.rule, w: wu, nw: nxw.w, unit: state.units } } : null);
+        return addR(res, (res.rule === 3 || res.rule === 4) && wu && nxw ? { sg: { rule: res.rule, w: wu, nw: nxw.w, unit: state.units, cap: nxw.cap || it.cap || 8 } } : null);
       }
       if (miss && streak(it.id, w.goal, isMiss) >= R.misses_to_reduce) {
         var mid = Math.round((lo + hi) / 2), why = "under " + lo + " reps " + R.misses_to_reduce + " times in a row. ";
@@ -710,24 +727,45 @@ window.SF_CUSTOM = function (app) {
       open.hidden = true;
       var inp = el("input", { type: "number", inputmode: "decimal", min: "0", step: "any", class: "nw-input", "aria-label": "Your next weight in " + g.unit, placeholder: String(g.nw) });
       var msg = el("div", { class: "hint" }), row = el("div", { class: "nw-row" });
-      row.appendChild(inp); row.appendChild(el("span", null, " " + g.unit + " ")); row.appendChild(btn("Save", "primary", function () {
+      var CT = (window.SF_CHAT && window.SF_CHAT.texts) || {}, ask = el("div", { class: "nw-confirm" }), okBig = null;
+      function fillT(t, o) { return String(t).replace(/\{(\w+)\}/g, function (m, k) { return o[k] != null ? o[k] : m; }); }
+      inp.addEventListener("input", function () { okBig = null; ask.innerHTML = ""; });
+      function save() {
         var v = Math.round(Number(inp.value) * 100) / 100;
         if (!(v > g.w) || v > 2000) { msg.textContent = "Enter a weight heavier than today's " + g.w + " " + g.unit + "."; return; }
-        var name = EX[x.id].name, show = v + " " + g.unit, cap = null;
+        msg.textContent = "";
+        /* Chat & Safety 31 Dec (C.texts.rules.nw_confirm): more than 1.5x today's weight asks first. Confirm, never block. */
+        if (v > g.w * 1.5 && okBig !== v) {
+          ask.innerHTML = "";
+          ask.appendChild(el("div", { class: "hint" }, fillT(CT.nw_confirm || "That's more than 50% heavier than today's {w}. Is {v} really the very next weight your gym has?", { w: g.w + " " + g.unit, v: v + " " + g.unit })));
+          var bb = el("div", { class: "nw-row" });
+          bb.appendChild(btn(CT.nw_yes || "Yes, that's the next one", "primary", function () { okBig = v; ask.innerHTML = ""; save(); }));
+          bb.appendChild(btn(CT.nw_fix || "Change it", "", function () { okBig = null; ask.innerHTML = ""; inp.value = ""; inp.focus(); }));
+          ask.appendChild(bb); return;
+        }
+        var name = EX[x.id].name, show = v + " " + g.unit, cap = GOALS.sgym.next(x.id, g.w, g.unit, v).cap, t0 = (entry.targets || [])[x.i] || {};
+        /* Chat & Safety 31 Dec (C.texts.rules.nw_rule3): on a step-up line, a typed weight that needs a higher cap doesn't step up. */
+        var bigStep = g.rule === 3 && cap > (g.cap || 8);
         eachCopy(entry.workout_id, function (w) {
           var it = w.items[x.i]; if (!it || it.id !== x.id) return;
-          if (g.rule === 3) { it.tip = T.step_up_now.replace("{w}", show); it.next_w = null; }
+          if (bigStep) { it.next_w = v; it.cap = cap; if (t0.reps) it.reps = t0.reps; it.tip = T.big_jump.replace("{cap}", cap); }
+          else if (g.rule === 3) { it.tip = T.step_up_now.replace("{w}", show); it.next_w = null; }
           else {
-            it.next_w = v; cap = GOALS.sgym.next(x.id, g.w, g.unit, v).cap; it.cap = cap; it.reps = Math.min(it.reps, cap);
+            it.next_w = v; it.cap = cap; it.reps = Math.min(it.reps, cap);
             it.tip = it.reps > GOALS.strength.gym.rep_range[1] ? T.big_jump.replace("{cap}", cap) : null;
           }
         });
         g.nw = v;
-        x.text = name + ": " + (g.rule === 3 ? "got it. Next time use " + show + ", and aim for 6 reps."
+        if (bigStep) { // now a hold at today's weight: nothing for "Too hard" to undo
+          g.rule = 4; g.cap = cap; x.up = false; x.bar = false;
+          x.set = { reps: t0.reps || null, next_w: v, cap: cap, tip: T.big_jump.replace("{cap}", cap) };
+          x.text = name + ": " + fillT(CT.nw_big_rule3 || "got it, your next weight is {v}. That's a big jump, so we'll add reps first. At {cap}, we'll step up.", { v: show, cap: cap });
+        } else x.text = name + ": " + (g.rule === 3 ? "got it. Next time use " + show + ", and aim for 6 reps."
           : "got it, your next weight is " + show + ". " + (cap > GOALS.strength.gym.rep_range[1] ? T.big_jump.replace("{cap}", cap) : "We'll step up after " + cap + " reps on every set, twice in a row."));
         app.save(); renderNext(entry);
-      }));
-      li.appendChild(row); li.appendChild(msg); inp.focus();
+      }
+      row.appendChild(inp); row.appendChild(el("span", null, " " + g.unit + " ")); row.appendChild(btn("Save", "primary", save));
+      li.appendChild(row); li.appendChild(ask); li.appendChild(msg); inp.focus();
     });
     li.appendChild(el("br")); li.appendChild(open);
   }
@@ -824,7 +862,7 @@ window.SF_CUSTOM = function (app) {
     $("c-swap").hidden = !target; $("c-howto").hidden = !id; if (id) $("c-howto").textContent = app.howTo.label(id);
     var main = $("c-main"), more = $("c-more"); more.innerHTML = "";
     function add(l, f) { more.appendChild(btn(l, "", f)); }
-    if (timed) { main.textContent = "Next move"; main.onclick = stepList; if (ph === "warm") add("Skip warm-up", arrive); else add("Skip cool-down", function () { finish(true); }); }
+    if (timed) { main.textContent = "Next move"; main.onclick = stepList; if (ph === "warm") add("Skip warm-up", arrive); else add((app.DATA.warm_cool || { texts: { skip_link: "Skip cool-down" } }).texts.skip_link, function () { finish(true, true); }); }
     if (ph === "ready") { main.textContent = "Start set " + (S.s + 1); main.onclick = begin; }
     if (ph === "lead") { main.textContent = "Start now"; main.onclick = function () { go("set"); }; }
     if (ph === "set") { main.textContent = "Done"; main.onclick = doneSet; }
@@ -885,7 +923,7 @@ window.SF_CUSTOM = function (app) {
     rest ? swapSheet(S.items[i].id, pick) : hold(function (done) { swapSheet(S.items[i].id, pick, done); });
   });
 
-  function finish(reachedEnd) {
+  function finish(reachedEnd, skippedCool) {
     clearInterval(timer); app.keepAwake(false);
     var s = S, rests = s.log.filter(function (e) { return e.rest_s != null; }), sum = rests.reduce(function (a, e) { return a + e.rest_s; }, 0);
     var entry = { date: new Date().toISOString(), kind: "custom", workout_id: s.id, title: s.name, minutes: Math.round(s.total / 60), total_s: Math.round(s.total), planned: s.planned,
@@ -901,7 +939,7 @@ window.SF_CUSTOM = function (app) {
     }
     app.save();
     app.showDone(keep ? entry : null, reachedEnd ? "Workout complete!" : "Workout ended",
-      fmt(entry.total_s) + " total · " + entry.sets_done + " of " + entry.sets_planned + " sets" + (entry.rest_avg_s != null ? " · average rest " + fmt(entry.rest_avg_s) : ""));
+      fmt(entry.total_s) + " total · " + entry.sets_done + " of " + entry.sets_planned + " sets" + (entry.rest_avg_s != null ? " · average rest " + fmt(entry.rest_avg_s) : "") + (skippedCool && app.DATA.warm_cool ? ". " + app.DATA.warm_cool.texts.skipped : ""));
     renderNext(keep ? entry : null);
   }
 
